@@ -114,21 +114,27 @@ function sendJson(res, code, body) {
 function handleWebhook(req, res, receiver) {
   if (String(req.url || '').split('?')[0] !== WEBHOOK_PATH) return false;
   if (req.method !== 'POST') { sendJson(res, 405, { error: 'method_not_allowed' }); return true; }
+  readBody(req, res, MAX_BODY, async raw => {
+    try {
+      const out = await receiver.webhook(raw, {
+        'x-nexus-signature': req.headers['x-nexus-signature'], 'x-nexus-event': req.headers['x-nexus-event'],
+      });
+      sendJson(res, out.code, out.body);
+    } catch { sendJson(res, 503, { error: 'temporarily_unavailable' }); }
+  });
+  return true;
+}
+
+function readBody(req, res, limit, consume) {
   const chunks = []; let size = 0; let dead = false;
-  req.on('data', (c) => {
+  req.on('data', c => {
+    if (dead) return;
     size += c.length;
-    if (size > MAX_BODY) { dead = true; sendJson(res, 413, { error: 'too_large' }); req.destroy(); return; }
+    if (size > limit) { dead = true; chunks.length = 0; sendJson(res, 413, { error: 'too_large' }); return; }
     chunks.push(c);
   });
-  req.on('end', () => {
-    if (dead) return;
-    const out = receiver.webhook(Buffer.concat(chunks), {
-      'x-nexus-signature': req.headers['x-nexus-signature'], 'x-nexus-event': req.headers['x-nexus-event'],
-    });
-    sendJson(res, out.code, out.body);
-  });
+  req.on('end', () => { if (!dead) consume(Buffer.concat(chunks)); });
   req.on('error', () => {});
-  return true;
 }
 
 // Page-facing routes (loopback only; Host/Origin checked by the caller's gate).
@@ -143,4 +149,4 @@ function handleLocal(req, res, receiver) {
   return false;
 }
 
-module.exports = { createReceiver, loadReceiveConfig, handleWebhook, handleLocal, verifySignature, WEBHOOK_PATH };
+module.exports = { createReceiver, loadReceiveConfig, handleWebhook, handleLocal, verifySignature, WEBHOOK_PATH, sendJson, readBody };

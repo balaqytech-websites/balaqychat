@@ -62,5 +62,5 @@ test('failed saves are not shown as successful, and channel starts disconnected'
   ui.change('#channel');
   assert.equal(n.channel.hidden,false);
   assert.equal(n.lab.hidden,true);
-  assert.match(html,/لا رسائل صادرة/);
+  assert.match(html,/اربط رقم واتساب عبر رمز QR/);
 });

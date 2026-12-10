@@ -30,7 +30,7 @@
       if (!opts.qr) qr.clear($('wa-qr'));
       $('wa-start').hidden = Boolean(opts.hideButton);
       $('wa-start').disabled = Boolean(opts.busy);
-      $('wa-start').textContent = opts.button || 'اربط رقم الاختبار';
+      $('wa-start').textContent = opts.button || 'اربط واتساب';
     }
     function stop() {
       if (source) { source.close(); source = null; }
@@ -43,7 +43,7 @@
     const fail = (reason) => { stop(); busy = false; show('failed', 'فشل الربط', REASONS[reason] || REASONS.upstream, { button: 'حاول مرة أخرى' }); };
     function connected() {
       stop(); busy = false;
-      show('connected', 'متصل', 'أكدت المنصة أن جلسة الاختبار متصلة. لا تُرسل رسائل ولا تُقرأ محادثات من هذه الصفحة.', { hideButton: true });
+      show('connected', 'متصل', 'أكدت منصة مناسب أن واتساب متصل. أضف الكلمات والأجوبة في «الردود التلقائية».', { hideButton: true });
     }
 
     function openStream() {
@@ -138,8 +138,8 @@
   if (typeof document !== 'undefined' && root.EventSource && root.BalaqyQR) {
     document.addEventListener('DOMContentLoaded', () => {
       const $ = (id) => document.getElementById(id);
-      init({ $, fetch: root.fetch.bind(root), EventSource: root.EventSource, qr: root.BalaqyQR });
-      initReceive({ $, fetch: root.fetch.bind(root) });
+      init({ $, fetch: (p, options) => root.fetch(p.slice(1), options), EventSource: function (p) { return new root.EventSource(p.slice(1)); }, qr: root.BalaqyQR });
+      if ($('rx-start')) initReceive({ $, fetch: root.fetch.bind(root) });
     });
   }
 })(typeof window !== 'undefined' ? window : globalThis);

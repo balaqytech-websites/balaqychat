@@ -2,3 +2,5 @@
 
 .pill[data-state=connected]{background:#dcf5e7;color:#0f5132}.pill[data-state=connected] span{background:#0f5132}.pill[data-state=waiting]{background:#e5f0ff;color:#1b3a6b}.pill[data-state=waiting] span{background:#1b3a6b}.pill[data-state=expired],.pill[data-state=failed]{background:#fde4e1;color:#7a1f16}.pill[data-state=expired] span,.pill[data-state=failed] span{background:#7a1f16}.qr-box{display:inline-block;text-align:center;margin:8px 0}.qr-box canvas{display:block;width:min(280px,70vw);height:auto;aspect-ratio:1;image-rendering:pixelated;border:1px solid var(--line);border-radius:8px}
 #rx-result{margin:10px 0;padding:10px 14px;border-inline-start:4px solid var(--accent);background:#f3fbf9;border-radius:8px;white-space:pre-wrap}
+
+.faq-copy { white-space: pre-wrap; overflow-wrap: anywhere; }

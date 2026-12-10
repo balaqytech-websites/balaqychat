@@ -70,7 +70,7 @@ async function ensureSession(cfg) {
   try {
     const list = await call(cfg, 'GET', '/sessions/');
     const found = Array.isArray(list && list.sessions) && list.sessions.some((s) => s && s.session_key === cfg.sessionKey);
-    if (!found) await call(cfg, 'POST', '/sessions/', { session_key: cfg.sessionKey, display_name: 'BalaqyChat test' });
+    if (!found) await call(cfg, 'POST', '/sessions/', { session_key: cfg.sessionKey, display_name: 'BalaqyChat' });
     return await readStatus(cfg);
   } catch (e) { return { state: 'error', reason: e.kind }; }
 }
@@ -146,11 +146,8 @@ const PUBLIC_CONFIG = (cfg) => ({ configured: cfg.configured, problem: cfg.probl
 function handle(req, res, cfg) {
   const path = String(req.url || '').split('?')[0];
   if (!path.startsWith('/api/whatsapp/')) return false;
-  // DNS-rebinding / cross-origin guard: only our own loopback origin may call this.
-  const port = req.socket.localPort;
-  const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
   const origin = req.headers.origin;
-  if (!hosts.includes(String(req.headers.host)) || (origin && !hosts.some((h) => origin === 'http://' + h))) {
+  if (!req.balaqyOrigin || (origin && origin !== req.balaqyOrigin)) {
     json(res, 403, { error: 'forbidden' }); return true;
   }
   const route = `${req.method} ${path}`;

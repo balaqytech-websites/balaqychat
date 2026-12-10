@@ -1,0 +1,148 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const { join } = require('node:path');
+const { createHash, createHmac } = require('node:crypto');
+const { createStore, createFaq } = require('../faq.cjs');
+const { createApp } = require('../preview.cjs');
+
+const secret = 'fake-webhook-test-secret';
+const cfg = { configured: true, apiKey: 'fake-test-key', sessionKey: 'balaqychat-test', base: 'https://example.invalid' };
+const rules = [
+  { keyword: 'وثيق', question: '', answer: 'تعريف وثيق' },
+  { keyword: 'أسعار وثيق', question: 'ما الأسعار؟', answer: 'نص الأسعار المحفوظ' },
+];
+const makeEvent = (now, more = {}) => ({session_key: cfg.sessionKey, remote_jid: '967700000001@s.whatsapp.net',
+  message_id:'message-1', timestamp:Math.floor(now/1000), from_me:false, message_type:'conversation', content:{ conversation:'وثيق' }, ...more});
+function sign(body, now, key = secret) {
+  return {'x-nexus-event':'message.received','x-nexus-signature':`t=${now},v1=${createHmac('sha256', key).update(`${now}.`).update(body).digest('hex')}`};
+}
+async function dir(t) {
+  const tmp = await fs.mkdtemp(join(os.tmpdir(),'balaqy-faq-test-'));
+  t.after(() => fs.rm(tmp,{recursive:true,force:true}));
+  return tmp;
+}
+test('rules persist; insert/edit/delete and stale edit checks; normalized duplicates are rejected', async t => {
+  const file = join(await dir(t),'faq.json');
+  const store = createStore(file);
+  assert.deepEqual(await store.get(),{revision:0,enabled:false,since:null,rules:[]});
+  const saved = await store.set({ revision:0, enabled:true, rules });
+  assert.deepEqual(await createStore(file).get(), saved);
+  await assert.rejects(store.set({ revision:0, enabled:false, rules }), /conflict/);
+  await assert.rejects(store.set({ revision:1, enabled:true, rules:[...rules,{keyword:'اَسعار   وثيق',question:'',answer:'bad'}] }), /duplicate/);
+  const revised = await store.set({ revision:1, enabled:false, rules:[{...rules[0], answer:'تعريف جديد'}] });
+  assert.equal(revised.rules[0].answer,'تعريف جديد');
+  assert.equal(revised.rules.length,1);
+  assert.equal(revised.enabled,false);
+});
+test('signed DM from any sender selects exactly one saved reply; retry key stays stable across restart', async t => {
+  const file = join(await dir(t), 'faq.json');
+  let now = 1796890000000;
+  const env = { BALAQY_WEBHOOK_SECRET:secret, BALAQY_FAQ_FILE:file };
+  const store = createStore(file, () => now);
+  const sent = [];
+  const doFetch = async (url, opts) => {
+    assert.equal(url,'https://example.invalid/api/v1/messages/text');
+    assert.equal(opts.headers['x-api-key'],cfg.apiKey);
+    sent.push(JSON.parse(opts.body)); return new Response(null,{status:202});
+  };
+  const build = () => createFaq({ config:cfg, env, clock:() => now, doFetch });
+  let faq = build();
+  const deliver = (overrides = {}, key = secret) => {
+    const raw = Buffer.from(JSON.stringify(makeEvent(now, overrides)));
+    return faq.webhook(raw, sign(raw,now,key));
+  };
+  await store.set({ revision:0, enabled:false, rules });
+  assert.equal((await deliver()).body.status,'ignored');
+  await store.set({ revision:1, enabled:true, rules });
+  now += 1500;
+  assert.equal((await deliver({},'bad')).code,401);
+  for (const changes of [
+    {session_key:'mayyun'}, {remote_jid:'999999@g.us'}, {from_me:true}, {from_me:undefined},
+    {content:{conversation:'هذا وثيق'}}, {content:{conversation:'أسعار'}}, {timestamp:undefined},
+    {timestamp:Math.floor(now/1000)-60}, {message_id:undefined}, {message_type:'videoMessage'},
+  ]) assert.equal((await deliver(changes)).body.status,'ignored');
+  assert.equal(sent.length,0);
+  assert.equal((await deliver()).body.status,'queued');
+  assert.equal((await deliver()).body.status,'ignored');
+  assert.equal((await deliver({message_id:'message-2',remote_jid:'9711234567@lid',message_type:'extendedTextMessage',
+    content:{extendedTextMessage:{text:'  اَسعار   وثيق  '}}})).body.status,'queued');
+  assert.equal(sent[0].text,'تعريف وثيق');
+  assert.equal(sent[1].text,'نص الأسعار المحفوظ');
+  assert.equal(sent[1].recipient_jid,'9711234567@lid');
+  faq = build();
+  await deliver();
+  assert.equal(sent[2].idempotency_key,sent[0].idempotency_key);
+});
+test('public entry point requires admin for page, questions and QR; mutations require the exact HTTPS origin', async t => {
+  const file = join(await dir(t), 'faq.json');
+  const host = 'chat.balaqytech.com';
+  const panelPassword = 'fake-password';
+  const server = createApp({ ...cfg, configured:false }, null, {
+    BALAQY_PANEL_HOST:host, BALAQY_PANEL_HASH:createHash('sha256').update(panelPassword).digest('hex'),
+    BALAQY_FAQ_FILE:file, BALAQY_WEBHOOK_SECRET:secret,
+  });
+  const port = await new Promise(r => server.listen(0,'127.0.0.1',() => r(server.address().port)));
+  t.after(() => new Promise(r => server.close(r)));
+  const auth = 'Basic ' + Buffer.from('admin:'+panelPassword).toString('base64');
+  const get = (path, opts = {}) => new Promise((resolve, reject) => {
+    const req = require('node:http').request({host:'127.0.0.1',port,path,method:opts.method,
+      headers:{host,...opts.headers}}, res => {
+      const chunks = [];
+      res.on('data', b => chunks.push(b)); res.on('error', reject);
+      res.on('end', () => {
+        const body = Buffer.concat(chunks).toString();
+        resolve({status:res.statusCode, text:async () => body,json:async () => JSON.parse(body)});
+      });
+    }); req.on('error', reject); req.end(opts.body);
+  });
+  for (const path of ['/panel/','/panel/api/faq','/panel/api/whatsapp/qr']) {
+    assert.equal((await get(path)).status,401);
+  }
+  assert.equal((await get('/api/faq')).status,404);
+  const html = await (await get('/panel/',{headers:{authorization:auth}})).text();
+  assert.match(html,/الردود التلقائية/);
+  assert.doesNotMatch(html,/بدء اختبار الاستقبال/);
+  assert.equal((await get('/panel/faq.js',{headers:{authorization:auth}})).status,200);
+  const put = (origin, enabled) => get('/panel/api/faq',{method:'PUT',headers:{authorization:auth,origin,'content-type':'application/json'},body:JSON.stringify({revision:0,enabled,rules})});
+  assert.equal((await put('https://wrong.example',false)).status,403);
+  assert.equal((await put('https://'+host,true)).status,409);
+  assert.equal((await put('https://'+host,false)).status,200);
+  assert.equal((await (await get('/panel/api/faq',{headers:{authorization:auth}})).json()).rules.length,2);
+  const rej=await get('/webhooks/whatsapp/balaqychat',{method:'POST',body:'{}'});
+  assert.equal(rej.status,401);
+});
+
+test('HTTP round trip: save live rules, receive signed inbound and enqueue one reply at mocked WhatsApp provider', async t => {
+  const http = require('node:http');
+  const file = join(await dir(t),'faq.json');
+  const requests = [];
+  const provider = http.createServer(async (req,res) => {
+    let body = '';
+    for await (const part of req) body += part;
+    requests.push({ path:req.url, key:req.headers['x-api-key'], data:JSON.parse(body) });
+    res.writeHead(202,{'content-type':'application/json'}).end('{}');
+  });
+  const listen = srv => new Promise(r => srv.listen(0,'127.0.0.1',() => r('http://127.0.0.1:'+srv.address().port)));
+  const base = await listen(provider);
+  t.after(() => new Promise(r => provider.close(r)));
+  const app = createApp({ ...cfg,base },null,{BALAQY_FAQ_FILE:file,BALAQY_WEBHOOK_SECRET:secret});
+  const url = await listen(app);
+  t.after(() => new Promise(r => app.close(r)));
+  const put = await fetch(url+'/api/faq',{ method:'PUT', headers:{origin:url,'content-type':'application/json'},
+    body:JSON.stringify({revision:0,enabled:true,rules}) });
+  assert.equal(put.status,200);
+  const now = Date.now();
+  const raw = Buffer.from(JSON.stringify(makeEvent(now,{remote_jid:'935001122334@s.whatsapp.net',
+    content:{conversation:'أسعار وثيق'}})));
+  const send = () => fetch(url+'/webhooks/whatsapp/balaqychat',{ method:'POST',headers:sign(raw,now),body:raw });
+  assert.equal((await (await send()).json()).status,'queued');
+  assert.equal((await (await send()).json()).status,'ignored');
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].path,'/api/v1/messages/text');
+  assert.equal(requests[0].key,cfg.apiKey);
+  assert.equal(requests[0].data.recipient_jid,'935001122334@s.whatsapp.net');
+  assert.equal(requests[0].data.text,'نص الأسعار المحفوظ');
+});

@@ -4,6 +4,30 @@ const { readFile } = require('node:fs/promises');
 const { join } = require('node:path');
 const whatsapp = require('./whatsapp.cjs');
 const receive = require('./receive.cjs');
+const { createFaq } = require('./faq.cjs');
+const { createHash, timingSafeEqual } = require('node:crypto');
+function admin(req,res,env) {
+  const host = String(req.headers.host || '');
+  const port = req.socket.localPort;
+  if (['127.0.0.1:' + port, 'localhost:' + port].includes(host)) {
+    req.balaqyOrigin = 'http://' + host; return true;
+  }
+  if (!env.BALAQY_PANEL_HOST || env.BALAQY_PANEL_HOST !== host || !/^\/panel\//.test(req.url)) {
+    res.writeHead(404).end(); return false;
+  }
+  const hash = env.BALAQY_PANEL_HASH || '';
+  if (!/^[a-f0-9]{64}$/.test(hash)) { res.writeHead(404).end(); return false; }
+  const token = /^Basic ([A-Za-z0-9+/=]{1,512})$/.exec(req.headers.authorization || '');
+  const input = token && Buffer.from(token[1], 'base64').toString('utf8');
+  if (!input || !input.startsWith('admin:') || !timingSafeEqual(
+    createHash('sha256').update(input.slice(6)).digest(), Buffer.from(hash,'hex'))) {
+    res.writeHead(401, {'WWW-Authenticate':'Basic realm="BalaqyChat", charset="UTF-8"', 'Cache-Control':'no-store'}).end();
+    return false;
+  }
+  req.balaqyOrigin = 'https://' + host;
+  req.url = req.url.slice('/panel'.length);
+  return true;
+}
 const js = 'text/javascript; charset=utf-8';
 const routes = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -13,16 +37,16 @@ const routes = new Map([
   ['/qr.js', ['qr.js', js]],
   ['/channel.js', ['channel.js', js]],
   ['/app.js', ['app.js', js]],
+  ['/faq.js', ['faq.js', js]],
 ]);
 
-function createApp(config = whatsapp.loadConfig(), receiver = receive.createReceiver(receive.loadReceiveConfig(process.env, config.sessionKey))) {
+function createApp(config = whatsapp.loadConfig(), receiver = null, env = process.env) {
+  const faq = createFaq({config, env});
   return createServer(async (req, res) => {
-    // The webhook is the ONLY route meant for the internet (a reverse proxy must allow-list exactly this path).
-    if (receive.handleWebhook(req, res, receiver)) return;
-    // Everything else (dashboard, QR, storage UI) answers only to a loopback Host, so a proxy cannot expose it by accident.
-    const port = req.socket.localPort;
-    if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(String(req.headers.host))) { res.writeHead(404).end(); return; }
-    if (receive.handleLocal(req, res, receiver)) return;
+    if (receive.handleWebhook(req, res, receiver || faq)) return;
+    if (!admin(req, res, env)) return;
+    if (receiver && receive.handleLocal(req, res, receiver)) return;
+    if (faq.handle(req, res)) return;
     if (whatsapp.handle(req, res, config)) return;
     if (!['GET','HEAD'].includes(req.method)) { res.writeHead(405, {Allow:'GET, HEAD'}).end(); return; }
     const route = routes.get(String(req.url || '').split('?')[0]);
@@ -48,8 +72,7 @@ if (require.main === module) {
   server.listen(port,'127.0.0.1',() => {
     console.log(`افتح http://127.0.0.1:${port}`);
     if (!config.configured) console.log(config.problem || 'MNASEB_API_KEY غير مضبوط: ربط واتساب معطّل.');
-    else console.log('ربط واتساب مفعّل لجلسة الاختبار: ' + config.sessionKey);
-    console.log(receive.loadReceiveConfig(process.env, config.sessionKey).configured
-      ? 'اختبار الاستقبال مفعّل (Webhook: ' + receive.WEBHOOK_PATH + ')' : 'اختبار الاستقبال معطّل: اضبط BALAQY_WEBHOOK_SECRET وBALAQY_WA_TEST_SENDER.');
+    else console.log('ربط واتساب مضبوط للجلسة: ' + config.sessionKey);
+
   });
 }

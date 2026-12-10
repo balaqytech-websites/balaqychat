@@ -4,27 +4,44 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
-  <title>بلاقي شات | مختبر ردود وثيق</title>
+  <title>بلاقي شات | لوحة الردود</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="knowledge.js"></script>
   <script defer src="qr.js"></script>
   <script defer src="channel.js"></script>
   <script defer src="app.js"></script>
+  <script defer src="faq.js"></script>
 </head>
 <body>
   <div class="shell">
     <aside class="sidebar">
       <div class="brand"><span class="mark" aria-hidden="true">ب</span><div><strong>بلاقي شات</strong><small>مختبر ردود وثيق</small></div></div>
       <nav aria-label="أقسام المعاينة">
-        <a href="#lab" aria-current="page"><span aria-hidden="true">◉</span> تجربة الرد</a>
+        <a href="#faq" aria-current="page">✦ الردود التلقائية</a>
+        <a href="#lab"><span aria-hidden="true">◉</span> تجربة الرد</a>
         <a href="#library"><span aria-hidden="true">▤</span> مصادر المعرفة</a>
         <a href="#channel"><span aria-hidden="true">◇</span> قناة واتساب</a>
       </nav>
-      <p class="side-note">المحتوى يُحفظ في هذا المتصفح فقط. لا يُرسل إلى أي خدمة.</p>
+      <p class="side-note">الردود التلقائية تُحفظ على الخادم. مصادر مختبر الرد تبقى في المتصفح.</p>
     </aside>
     <main>
-      <header class="top"><div><p class="eyebrow">وثيق / مساحة المعاينة</p><h1>مختبر الردود</h1></div><span class="pill"><span aria-hidden="true"></span> إرسال غير مفعّل</span></header>
-      <section id="lab">
+      <header class="top"><div><p class="eyebrow">واتساب / إدارة الردود</p><h1>لوحة بلاقي شات</h1></div><span class="pill"><span aria-hidden="true"></span> <b id="faq-live">الردود متوقفة</b></span></header>
+      <section id="faq">
+        <div class="hero"><p class="eyebrow">الردود التلقائية</p><h2>رد مباشر لكل كلمة مفتاحية</h2><p>أضف عبارة مثل «وثيق» أو «أسعار وثيق». إذا كتبها أحد في محادثة فردية مع رقمك المرتبط، يصله الرد الذي حفظته. الرسائل غير المطابقة ما يرد عليها النظام.</p></div>
+        <div class="card">
+          <form id="faq-form">
+            <label for="faq-key">الكلمة المفتاحية</label><input id="faq-key" required maxlength="120" placeholder="مثال: أسعار وثيق">
+            <label for="faq-question">السؤال (اختياري، للترتيب داخل اللوحة)</label><input id="faq-question" maxlength="180">
+            <label for="faq-answer">الرد الذي سيصل إلى العميل</label><textarea id="faq-answer" required maxlength="1800" rows="5"></textarea>
+            <div class="actions"><button id="faq-save" disabled>حفظ الرد</button><button id="faq-cancel" type="button" class="secondary" hidden>إلغاء التعديل</button></div>
+          </form>
+          <p id="faq-status" role="status"></p>
+        </div>
+        <div class="card"><h2>الردود المحفوظة</h2><p id="faq-empty" class="muted">لا توجد ردود محفوظة.</p><ul id="faq-list"></ul>
+          <button id="faq-toggle" type="button" disabled>تفعيل الردود التلقائية</button>
+        </div>
+      </section>
+      <section id="lab" hidden>
         <div class="hero"><p class="eyebrow">اختبر قبل الإرسال</p><h2>كيف سيردّ المساعد على عميل وثيق؟</h2><p>اكتب سؤالًا. إذا وجد المختبر جوابًا في مصادرك، سيعرض النص والمصدر. إذا لم يجده، سيقترح تحويل السؤال للفريق.</p></div>
         <div class="grid">
           <div class="card">
@@ -67,19 +84,12 @@
         <div class="card" id="wa-card">
           <span class="pill" id="wa-pill" data-state="idle"><span aria-hidden="true"></span> <b id="wa-pill-text">غير متصلة</b></span>
           <h2>قناة واتساب</h2>
-          <p>ربط رقم تجريبي واحد عبر رمز QR من منصة مناسب، لاختبار الاتصال فقط. لا رسائل صادرة ولا ردود تلقائية ولا قراءة للمحادثات.</p>
+          <p>اربط رقم واتساب عبر رمز QR من منصة مناسب، ثم أضف كلماتك المفتاحية وفعّل الردود من اللوحة.</p>
           <p id="wa-detail" class="muted" role="status" aria-live="polite"></p>
           <div id="wa-qr-box" class="qr-box" hidden><canvas id="wa-qr" width="0" height="0" role="img" aria-label="رمز QR مؤقت لربط واتساب"></canvas><p class="muted">الرمز مؤقت ولا يُحفظ.</p></div>
-          <button type="button" id="wa-start">اربط رقم الاختبار</button>
-          <p class="muted">استخدم رقمًا تجريبيًا فقط، وليس رقم عميل.</p>
-          <a class="quiet" href="#lab">الرجوع إلى مختبر الردود ↗</a>
-        </div>
-        <div class="card" id="rx-card">
-          <h2>اختبار الاستقبال</h2>
-          <p class="muted">بعد الضغط، تُراقَب نافذة دقيقتين فقط. أرسل «اختبار وثيق 01» من الرقم الثاني إلى رقم الاختبار. تُعرض الرسالة مرة واحدة ولا تُحفظ، ولا يُرسل أي رد.</p>
-          <p id="rx-status" role="status" aria-live="polite" class="muted"></p>
-          <blockquote id="rx-result" hidden></blockquote>
-          <button type="button" id="rx-start">بدء اختبار الاستقبال</button>
+          <button type="button" id="wa-start">اربط واتساب</button>
+          <p class="muted">من واتساب: الإعدادات ← الأجهزة المرتبطة ← ربط جهاز.</p>
+          <a class="quiet" href="#faq">الرجوع إلى الردود التلقائية ↗</a>
         </div>
       </section>
       <noscript>فعّل JavaScript لاستخدام مختبر الردود.</noscript>
