@@ -127,6 +127,7 @@ test('public entry point requires admin for page, questions and QR; mutations re
   assert.match(expires,/^__Host-balaqy_admin=[A-Za-z0-9_-]+; Max-Age=43200; Path=\/; Secure; HttpOnly; SameSite=Strict$/);
   const cookie = expires.split(';')[0];
   assert.equal((await get('/panel/faq-wathik.json')).status,401);
+  assert.equal((await get('/panel/api/whatsapp/disconnect',{method:'POST',headers:{origin:'https://'+host,'content-type':'application/json'},body:'{}'})).status,401);
   assert.equal((await (await get('/panel/faq-wathik.json',{headers:{cookie}})).json()).length,44);
   const html = await (await get('/panel/',{headers:{cookie}})).text();
   assert.match(html,/الردود التلقائية/);

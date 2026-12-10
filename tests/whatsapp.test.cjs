@@ -163,15 +163,15 @@ test('QR encoder round-trips WhatsApp-sized payloads across versions', () => {
 });
 
 // ---- channel panel logic ----------------------------------------------------
-function panel(responses) {
+function panel(responses,confirm = () => true) {
   const el = (id) => ({ id, hidden: false, textContent: '', dataset: {}, disabled: false, handlers: {}, addEventListener(e, f) { this.handlers[e] = f; } });
-  const ids = ['wa-pill', 'wa-pill-text', 'wa-detail', 'wa-qr', 'wa-qr-box', 'wa-start']; const nodes = Object.fromEntries(ids.map((i) => [i, el(i)]));
+  const ids = ['wa-pill', 'wa-pill-text', 'wa-detail', 'wa-qr', 'wa-qr-box', 'wa-start', 'wa-disconnect']; const nodes = Object.fromEntries(ids.map((i) => [i, el(i)]));
   const drawn = []; const qr = { draw: (c, t) => drawn.push(t), clear: () => drawn.push('cleared') };
   const sources = [];
   class ES { constructor(u) { this.url = u; this.l = {}; this.closed = false; sources.push(this); } addEventListener(e, f) { this.l[e] = f; } close() { this.closed = true; } emit(e, d) { this.l[e]({ data: JSON.stringify(d) }); } }
   const timers = []; const calls = [];
   const fetch = async (u, o = {}) => { calls.push((o.method || 'GET') + ' ' + u); const r = responses[(o.method || 'GET') + ' ' + u]; return { json: async () => (typeof r === 'function' ? r() : r) }; };
-  const ch = Channel.init({ $: (i) => nodes[i], fetch, EventSource: ES, qr, setTimeout: (f) => timers.push(f) - 1, clearTimeout: (i) => { timers[i] = null; } });
+  const ch = Channel.init({ $: (i) => nodes[i], fetch, EventSource: ES, qr, confirm, setTimeout: (f) => timers.push(f) - 1, clearTimeout: (i) => { timers[i] = null; } });
   return { nodes, drawn, sources, timers, calls, ch, text: () => nodes['wa-pill-text'].textContent };
 }
 const tick = () => new Promise((ok) => setImmediate(ok));
@@ -197,4 +197,25 @@ test('panel: expiry timer, disconnected, banned and transport errors', async () 
   await p.ch.start(); p.sources[3].onerror(); assert.equal(p.text(), 'فشل الربط');
   const q = panel({ 'GET /api/whatsapp/status': { state: 'not_configured' }, 'POST /api/whatsapp/connect': { state: 'not_configured' } });
   await tick(); assert.match(q.nodes['wa-detail'].textContent, /MNASEB_API_KEY/);
+});
+
+test('panel requires confirmation, then exposes QR for the next phone only after successful unlink', async ()=>{
+  let allow=false;
+  const p=panel({
+    'GET /api/whatsapp/status':{state:'connected',sessionRevision:2,canDisconnect:true},
+    'POST /api/whatsapp/disconnect':{state:'unlinked',sessionRevision:4,canDisconnect:true},
+    'POST /api/whatsapp/connect':{state:'pending',sessionRevision:4,canDisconnect:true},
+  },()=>allow);
+  await tick();
+  assert.equal(p.nodes['wa-disconnect'].hidden,false);
+  await p.nodes['wa-disconnect'].handlers.click();
+  assert.equal(p.calls.length,1);
+  allow=true;
+  await p.nodes['wa-disconnect'].handlers.click();
+  assert.equal(p.text(),'تم فصل بلاقي شات');
+  assert.equal(p.nodes['wa-disconnect'].hidden,true);
+  assert.equal(p.nodes['wa-start'].hidden,false);
+  await p.ch.start();
+  p.sources[0].emit('qr',{qr:'test-new-session'});
+  assert.equal(p.nodes['wa-qr-box'].hidden,false);
 });

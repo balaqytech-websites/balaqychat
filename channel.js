@@ -15,12 +15,18 @@
     timeout: 'انتهت مهلة انتظار المسح.',
     config: 'إعداد الخادم غير صالح.',
     banned: 'أبلغت المنصة أن الرقم محظور أو مرفوض.',
+    session_changed:'تغيّر الربط من نافذة أخرى. حدّث الصفحة قبل المحاولة.',
+    session_busy:'هناك عملية ربط أو فصل جارية. انتظر قليلًا.',
+    session_storage:'تعذّر قراءة إعداد جلسة بلاقي شات.',
+    unlink_pending:'الفصل لم يتأكد بعد. أعد طلب الفصل من اللوحة.',
+    relink_unavailable:'الفصل من اللوحة غير متاح في هذا الإعداد.',
+    invalid_request:'تعذّر التحقق من طلب الفصل. حدّث الصفحة.',
   };
 
   function init(env) {
     const { $, fetch: doFetch, EventSource: ES, qr, expireMs = 60000 } = env;
     const setT = env.setTimeout || setTimeout; const clearT = env.clearTimeout || clearTimeout;
-    let source = null; let timer = null; let busy = false;
+    let source = null; let timer = null; let busy = false; let revision = null; let canUnlink = false; let pending = false; const unlink = $('wa-disconnect');
 
     function show(state, title, detail, opts = {}) {
       $('wa-pill-text').textContent = title;
@@ -31,6 +37,19 @@
       $('wa-start').hidden = Boolean(opts.hideButton);
       $('wa-start').disabled = Boolean(opts.busy);
       $('wa-start').textContent = opts.button || 'اربط واتساب';
+      if(unlink) {
+        unlink.hidden = !canUnlink || !(opts.allowUnlink || state==='connected' || state==='unlink-pending');
+        unlink.disabled = Boolean(opts.busy);
+        unlink.textContent = pending ? 'إعادة محاولة الفصل' : 'فصل الاتصال';
+      }
+    }
+    function take(out) {
+      if(Number.isSafeInteger(out?.sessionRevision))revision=out.sessionRevision;
+      if(typeof out?.canDisconnect==='boolean')canUnlink=out.canDisconnect;
+    }
+    function unlinkPending(out) {
+      stop();busy=false;pending=true;
+      show('unlink-pending','الفصل لم يتأكد',REASONS[out?.reason]||REASONS.unlink_pending,{hideButton:true});
     }
     function stop() {
       if (source) { source.close(); source = null; }
@@ -42,8 +61,8 @@
     }
     const fail = (reason) => { stop(); busy = false; show('failed', 'فشل الربط', REASONS[reason] || REASONS.upstream, { button: 'حاول مرة أخرى' }); };
     function connected() {
-      stop(); busy = false;
-      show('connected', 'متصل', 'أكدت منصة مناسب أن واتساب متصل. أضف الكلمات والأجوبة في «الردود التلقائية».', { hideButton: true });
+      stop(); busy = false; pending=false;
+      show('connected', 'متصل', 'أكدت منصة مناسب أن واتساب متصل. يمكنك فصله من هنا عند تغيير الجوال.', { hideButton: true });
     }
 
     function openStream() {
@@ -81,7 +100,9 @@
         const res = await doFetch('/api/whatsapp/connect', { method: 'POST' });
         out = await res.json();
       } catch { fail('network'); return; }
-      if (out.state === 'connected') connected();
+      take(out);
+      if (out.state === 'unlink_pending') unlinkPending(out);
+      else if (out.state === 'connected') connected();
       else if (out.state === 'not_configured') fail('not_configured');
       else if (out.state === 'error') fail(out.reason);
       else if (out.state === 'banned') fail('banned');
@@ -91,12 +112,37 @@
     async function refresh() {
       try {
         const out = await (await doFetch('/api/whatsapp/status')).json();
-        if (out.state === 'connected') connected();
+        if (busy) return;
+        take(out);
+        if(out.state==='unlink_pending') unlinkPending(out);
+        else if (out.state === 'connected') connected();
         else if (out.state === 'not_configured') show('idle', 'غير متصلة', REASONS.not_configured, { hideButton: true });
-        else if (!busy) show('idle', 'غير متصلة', '', {});
+        else if (!busy) show('idle', 'غير متصلة', '', {allowUnlink:['connecting','pending','disconnected','banned'].includes(out.state)});
       } catch { show('idle', 'غير متصلة', '', {}); }
     }
 
+    async function disconnect() {
+      if(!unlink || unlink.hidden || busy || !canUnlink || revision===null) return;
+      const ask=env.confirm || root.confirm;
+      const message = pending ? 'أعيد محاولة فصل جلسة بلاقي شات الحالية؟' :
+        'فصل اتصال بلاقي شات بالرقم الحالي؟ ستتوقف الردود على هذا الرقم، وتحتاج إلى مسح QR لربط أي رقم من جديد. تبقى الردود المحفوظة كما هي.';
+      if(!ask || !ask(message)) return;
+      busy=true;stop();show('waiting','جارٍ فصل الاتصال','ننتظر تأكيد منصة مناسب…',{hideButton:true,busy:true,allowUnlink:true});
+      try{
+        const r=await doFetch('/api/whatsapp/disconnect',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({confirm:'disconnect-current',revision})});
+        const out=await r.json();take(out);
+        if(out.state==='unlinked'){
+          busy=false;pending=false;
+          show('idle','تم فصل بلاقي شات','الردود المحفوظة بقيت كما هي. اربط الجوال الثاني بالرمز. إن بقي الجهاز القديم ظاهرًا في «الأجهزة المرتبطة»، أزله من واتساب على الجوال القديم.',{button:'اربط جوالًا آخر'});
+        } else if(out.state==='unlink_pending'||!r.ok&&out.reason==='session_storage')unlinkPending(out);
+        else {
+          busy=false;
+          show('failed','لم يتم الفصل',REASONS[out.reason]||REASONS.upstream,{hideButton:true,allowUnlink:true});
+        }
+      }catch{unlinkPending({reason:'network'});}
+    }
+    if(unlink)unlink.addEventListener('click',disconnect);
     $('wa-start').addEventListener('click', start);
     refresh();
     return { start, refresh, stop };

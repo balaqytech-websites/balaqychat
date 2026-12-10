@@ -24,13 +24,14 @@ const routes = new Map([
 function createApp(config = whatsapp.loadConfig(), receiver = null, env = process.env, options = {}) {
   const guard = createPanelAuth(env, options.clock);
   const assistant = createAssistant({env,doFetch:options.openaiFetch});
-  const faq = createFaq({config,env,assistant});
+  const control = whatsapp.sessionControl(config,env);
+  const faq = createFaq({config,env,assistant,currentSession:control.current});
   return createServer(async (req, res) => {
     if (receive.handleWebhook(req, res, receiver || faq)) return;
     if (!guard(req, res)) return;
     if (receiver && receive.handleLocal(req, res, receiver)) return;
     if (faq.handle(req,res) || assistant.handle(req,res)) return;
-    if (whatsapp.handle(req, res, config)) return;
+    if (whatsapp.handle(req, res, config, control.enabled() ? control : null)) return;
     if (!['GET','HEAD'].includes(req.method)) { res.writeHead(405, {Allow:'GET, HEAD'}).end(); return; }
     const route = routes.get(String(req.url || '').split('?')[0]);
     if (!route) { res.writeHead(404).end(); return; }

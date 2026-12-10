@@ -25,7 +25,7 @@ grep -Fxq 'StateDirectory=balaqychat-faq' "$drop"
 systemctl is-active --quiet balaqychat.service
 /bin/cp -p "$drop" "$tmp/drop.before"
 git -C "$tmp" init -q
-git -C "$tmp" fetch --no-tags --depth=1 https://github.com/qubatim/balaqychat.git "$sha"
+git -C "$tmp" fetch --no-tags --depth=1 https://github.com/balaqytech-websites/balaqychat.git "$sha"
 [[ "$(git -C "$tmp" rev-parse FETCH_HEAD)" == "$sha" ]]
 mkdir -m 755 "$tmp/app"
 git -C "$tmp" archive "$sha" | tar -x -C "$tmp/app"

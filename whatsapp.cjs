@@ -5,6 +5,8 @@
 // QR payloads are relayed to the open page only; they are never stored or logged.
 // Deliberately absent: sending messages, auto-replies, chat history, and deleting/re-linking sessions.
 
+const { readBody } = require('./receive.cjs');
+const { createSessionControl } = require('./whatsapp-session.cjs');
 const STATUSES = new Set(['pending', 'connecting', 'connected', 'disconnected', 'banned']);
 const KEY_PREFIX = 'balaqychat-test';
 const DEFAULT_BASE = 'https://whatsapp.mnaseb.com';
@@ -77,7 +79,7 @@ async function ensureSession(cfg) {
 
 function sse(res, event, data) { res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); }
 
-async function relayQr(cfg, req, res) {
+async function relayQr(cfg, req, res, isCurrent = async () => true) {
   const ctl = new AbortController();
   const stop = () => ctl.abort();
   res.on('close', stop);
@@ -105,6 +107,7 @@ async function relayQr(cfg, req, res) {
           else if (line.startsWith('data:')) data += line.slice(5).trim();
         }
         let json; try { json = JSON.parse(data); } catch { continue; }
+        if (!(await isCurrent())) {sse(res,'fail',{reason:'session_changed'});return;}
         if (event === 'qr' && json && typeof json.qr === 'string' && json.qr.length > 0 && json.qr.length <= 2000) {
           sse(res, 'qr', { qr: json.qr });
         } else if (event === 'status' && clean(json && json.status)) {
@@ -112,6 +115,7 @@ async function relayQr(cfg, req, res) {
           if (status === 'connected') {
             // Never claim "connected" on the stream's word alone; confirm with the status endpoint.
             const check = await readStatus(cfg);
+            if (!(await isCurrent())) {sse(res,'fail',{reason:'session_changed'});return;}
             sse(res, 'status', { status: check.state === 'connected' ? 'connected' : 'unconfirmed' });
             settled = true;
           } else {
@@ -143,7 +147,7 @@ function json(res, code, body) {
 const PUBLIC_CONFIG = (cfg) => ({ configured: cfg.configured, problem: cfg.problem ? 'config' : null });
 
 // Returns true when the request belonged to /api/whatsapp/*.
-function handle(req, res, cfg) {
+function handle(req, res, cfg, control) {
   const path = String(req.url || '').split('?')[0];
   if (!path.startsWith('/api/whatsapp/')) return false;
   const origin = req.headers.origin;
@@ -151,9 +155,64 @@ function handle(req, res, cfg) {
     json(res, 403, { error: 'forbidden' }); return true;
   }
   const route = `${req.method} ${path}`;
-  const known = ['GET /api/whatsapp/status', 'POST /api/whatsapp/connect', 'GET /api/whatsapp/qr'];
+  const known = ['GET /api/whatsapp/status', 'POST /api/whatsapp/connect', 'GET /api/whatsapp/qr', ...(control?['POST /api/whatsapp/disconnect']:[])];
   if (!known.includes(route)) { json(res, known.some((k) => k.endsWith(path)) ? 405 : 404, { error: 'not_found' }); return true; }
   if (route.startsWith('POST') && !origin) { json(res, 403, { error: 'forbidden' }); return true; }
+  if(control && cfg.configured) {
+    const fail=e=>json(res,e?.status||503,{state:'error',reason:e?.reason||'upstream'});
+    if (route==='POST /api/whatsapp/disconnect') {
+      if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||'')){
+        json(res,415,{state:'error',reason:'invalid_request'});return true;
+      }
+      readBody(req,res,1024,async raw=>{
+        let payload;
+        try{payload=JSON.parse(raw);}catch{/* invalid */}
+        if(payload?.confirm!=='disconnect-current'||!Number.isSafeInteger(payload.revision)||
+          Object.keys(payload).some(k=>!['confirm','revision'].includes(k))){
+          json(res,400,{state:'error',reason:'invalid_request'});return;
+        }
+        try{json(res,200,await control.unlink(payload.revision));}catch(e){fail(e);}
+      });
+      return true;
+    }
+    const blocked=(state)=>{
+      if(route==='GET /api/whatsapp/qr'){
+        res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
+        sse(res,'fail',{reason:'unlink_pending'});res.end();
+      }else json(res,200,{state:'unlink_pending',...control.info(state)});
+    };
+    (async()=>{
+      if(route==='POST /api/whatsapp/connect') {
+        return control.exclusive(async()=>{
+          const s=await control.get();
+          if(s.next)return blocked(s);
+          const withSession=control.workingConfig(s);
+          let out=await readStatus(withSession);
+          if(out.state==='no_session') {
+            try{
+              await call(withSession,'POST','/sessions/',{session_key:s.key,display_name:'BalaqyChat'});
+              out=await readStatus(withSession);
+            }catch(e){out={state:'error',reason:e.kind||'upstream'};}
+          }
+          return json(res,200,{...out,...control.info(s)});
+        });
+      }
+      const s=await control.get();
+      if(s.next)return blocked(s);
+      const withSession=control.workingConfig(s);
+      if(route==='GET /api/whatsapp/qr') {
+        return relayQr(withSession,req,res,async()=>await control.current()===s.key);
+      }
+      const out=await readStatus(withSession);
+      const last=await control.get();
+      if(last.version!==s.version || last.next){
+        if(last.next)return blocked(last);
+        return json(res,409,{state:'error',reason:'session_changed'});
+      }
+      return json(res,200,{...out,...control.info(s)});
+    })().catch(fail);
+    return true;
+  }
   if (!cfg.configured) {
     if (route === 'GET /api/whatsapp/qr') { res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' }); sse(res, 'fail', { reason: 'not_configured' }); res.end(); return true; }
     json(res, 200, { state: 'not_configured', ...PUBLIC_CONFIG(cfg) }); return true;
@@ -164,4 +223,10 @@ function handle(req, res, cfg) {
   return true;
 }
 
-module.exports = { handle, loadConfig, KEY_PREFIX };
+function sessionControl(cfg,env) {
+  return createSessionControl(cfg,{env,inspect:readStatus,remove:async c=>{
+    const data=await call(c,'DELETE','/sessions/'+encodeURIComponent(c.sessionKey));
+    if(data?.success!==true)throw new UpstreamError('upstream');
+  }});
+}
+module.exports = { handle, loadConfig, KEY_PREFIX, sessionControl };

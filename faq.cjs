@@ -67,7 +67,7 @@ function createStore(file, clock = Date.now) {
   return { get, set };
 }
 
-function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetch, store, assistant } = {}) {
+function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetch, store, assistant, currentSession = async () => config.sessionKey } = {}) {
   const file = env.BALAQY_FAQ_FILE || join(env.STATE_DIRECTORY || join(__dirname, 'data'), 'faq.json');
   store ||= createStore(file, clock);
   const secret = String(env.BALAQY_WEBHOOK_SECRET || '').trim();
@@ -83,7 +83,7 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
     if (!ready || headers['x-nexus-event'] !== 'message.received') return ignore;
     let p;
     try { p = JSON.parse(raw); } catch { return { code: 400, body: { error: 'invalid_body' } }; }
-    if (!p || p.session_key !== config.sessionKey || p.from_me !== false ||
+    if (!p || typeof p.session_key !== 'string' || p.from_me !== false ||
         typeof p.remote_jid !== 'string' || !/^\d{6,20}@(s\.whatsapp\.net|lid)$/.test(p.remote_jid) ||
         typeof p.message_id !== 'string' || !p.message_id.trim() || p.message_id.length > 256) return ignore;
     const text = p.message_type === 'conversation' ? p.content?.conversation :
@@ -93,6 +93,9 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
     const t = Number(p.timestamp);
     const ms = t < 1e12 ? t * 1000 : t;
     if (ms < now - FRESH_MS || ms > now + 30000) return ignore;
+    let sessionKey;
+    try{sessionKey=await currentSession();}catch{return {code:503,body:{error:'session_unavailable'}};}
+    if(!sessionKey||p.session_key!==sessionKey)return ignore;
     const doc = await store.get();
 
     if (!compiled || doc.revision !== revision) {
@@ -106,7 +109,7 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
       for (const [k, until] of quietUntil) if (until <= now) quietUntil.delete(k);
       if (quietUntil.has(chat) || quietUntil.size >= 3000) return ignore;
     }
-    const id = 'balaqyfaq-' + digest(JSON.stringify([config.sessionKey, p.remote_jid, p.message_id]));
+    const id = 'balaqyfaq-' + digest(JSON.stringify([sessionKey, p.remote_jid, p.message_id]));
     for (const [k, until] of recent) if (until <= now) recent.delete(k);
     if (recent.has(id)) return ignore;
     if (inflight >= 12 || recent.size >= 5000) return { code: 503, body: { error: 'busy' } };
@@ -117,10 +120,11 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
       const reply = selected.text ?? (await assistant.respond(text, {chat:p.remote_jid,id,sent:ms})).text;
       if (!reply) { recent.delete(id); return ignore; }
       // Reuse a stable receipt key even when the webhook is retried or this process restarts.
+      if(await currentSession()!==sessionKey) { recent.delete(id); if(chat)quietUntil.delete(chat); return ignore; }
       const result = await doFetch(config.base + '/api/v1/messages/text', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(3500),
         headers: { 'x-api-key': config.apiKey, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ session_key: config.sessionKey, recipient_jid: p.remote_jid,
+        body: JSON.stringify({ session_key: sessionKey, recipient_jid: p.remote_jid,
           idempotency_key: id, text: reply }),
       });
       await result.body?.cancel().catch(() => {});
