@@ -44,7 +44,9 @@ function createPanelAuth(env = process.env, clock = Date.now) {
       res.writeHead(200,{
         'Content-Type':'text/html; charset=utf-8','Content-Length':body.length,'Cache-Control':'private, no-store',
         'Content-Security-Policy':"default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-        'X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
+        // A native form POST can send Origin: null under no-referrer.
+        // Keep the origin for the same-origin form, but not for external destinations.
+        'X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin',
       }).end(head ? undefined : body);
     } catch { res.writeHead(500).end(); }
   }

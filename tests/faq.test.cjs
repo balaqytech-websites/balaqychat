@@ -102,12 +102,15 @@ test('public entry point requires admin for page, questions and QR; mutations re
   assert.equal(enter.status,303);
   assert.equal(enter.headers.location,'/panel/login');
   assert.equal(enter.headers['www-authenticate'],undefined);
-  assert.match(await (await get('/panel/login')).text(),/كلمة المرور/);
+  const loginPage = await get('/panel/login');
+  assert.match(await loginPage.text(),/كلمة المرور/);
+  assert.equal(loginPage.headers['referrer-policy'],'same-origin');
   assert.equal((await get('/panel/style.css')).status,200);
   for (const path of ['/panel/api/faq','/panel/api/whatsapp/qr','/panel/api/wathik-assistant']) assert.equal((await get(path)).status,401);
   assert.equal((await get('/api/faq')).status,404);
   const post = (path, origin, password, cookie) => get('/panel/'+path,{method:'POST',headers:{origin,'content-type':'application/x-www-form-urlencoded',...(cookie && {cookie})},body:new URLSearchParams({username:'admin',password}).toString()});
   assert.equal((await post('login','https://outside.example',panelPassword)).status,403);
+  assert.equal((await post('login','null',panelPassword)).status,403);
   const denied = await post('login','https://'+host,'wrong');
   assert.equal(denied.headers.location,'/panel/login?error=1');
   assert.equal(denied.headers['set-cookie'],undefined);
