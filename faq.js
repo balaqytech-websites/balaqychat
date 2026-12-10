@@ -1,9 +1,14 @@
 'use strict';
 document.addEventListener('DOMContentLoaded', () => {
   const $ = id => document.getElementById(id);
-  const status = $('faq-status');
+  const ui=window.BalaqyUI;
+  const pager=ui.page('faq',drawRows);
   let doc = null, editing = null, busy = false;
-  const say = text => { status.textContent = text; };
+  const say = text => {
+    $('faq-status').textContent=text;
+    $('faq-editor-status').textContent=text;
+    $('faq-settings-status').textContent=text;
+  };
   const fields = ['key','question','answer','aliases'];
   const errors = {
     duplicate: 'هذه العبارة موجودة. عدّل الرد المحفوظ بدل إضافته مرة ثانية.',
@@ -16,7 +21,9 @@ document.addEventListener('DOMContentLoaded', () => {
   function clear() {
     $('faq-form').reset();
     editing = null;
-    $('faq-cancel').hidden = true;
+    $('faq-editor-dialog-title').textContent='رد جديد';
+    const details=$('faq-form').querySelector('.form-details');
+    if(details) details.open=false;
   }
   function button(label, handler) {
     const node = document.createElement('button');
@@ -25,6 +32,7 @@ document.addEventListener('DOMContentLoaded', () => {
     return node;
   }
   function controls() {
+    $('faq-new').disabled = !doc || busy;
     $('faq-save').disabled = !doc || busy;
     $('faq-local-toggle').disabled = !doc || busy;
     $('faq-import').disabled = !doc || busy;
@@ -33,29 +41,43 @@ document.addEventListener('DOMContentLoaded', () => {
   function render() {
     $('faq-local-state').textContent = doc.localOnly ? 'المطابقة المرنة مفعّلة، ولا تُرسل أسئلة واتساب إلى OpenAI.' : 'المطابقة المرنة غير مفعّلة.';
     $('faq-local-toggle').textContent = doc.localOnly ? 'إيقاف المطابقة المرنة' : 'تفعيل المطابقة المرنة بدون OpenAI';
-    const list = $('faq-list'); list.replaceChildren();
+    $('faq-local-brief').textContent=doc.localOnly?'تعمل بدون OpenAI':'غير مفعّلة';
+    $('faq-count').textContent=ui.number.format(doc.rules.length)+' رد';
     $('faq-live').textContent = doc.enabled ? 'الردود مفعّلة' : 'الردود متوقفة';
+    $('live-badge').dataset.enabled=String(doc.enabled);
+    $('channel-faq-live').textContent=doc.enabled?'مفعّلة':'متوقفة';
+    $('channel-local').textContent=doc.localOnly?'مفعّلة':'غير مفعّلة';
+    $('ai-faq-mode').textContent=doc.localOnly?'واتساب يستخدم المطابقة المحلية. المعاينة منفصلة.':'';
     $('faq-toggle').textContent = doc.enabled ? 'إيقاف الردود التلقائية' : 'تفعيل الردود التلقائية';
     $('faq-empty').textContent = !doc.ready ? 'إعداد واتساب والاستقبال غير مكتمل. يمكنك حفظ الردود الآن.' : 'لا توجد ردود محفوظة.';
     $('faq-empty').hidden = doc.ready && doc.rules.length > 0;
-    doc.rules.forEach((rule, i) => {
-      const li = document.createElement('li');
-      const key = document.createElement('strong'); key.textContent = rule.keyword;
-      const p = document.createElement('p'); p.textContent = [rule.question, rule.aliases?.length ? 'صيغ أخرى: '+rule.aliases.join('، ') : '', rule.answer].filter(Boolean).join('\n');
-      p.className = 'faq-copy';
-      const actions = document.createElement('div'); actions.className = 'actions';
-      actions.append(button('تعديل', () => {
+    drawRows();controls();
+  }
+  function drawRows() {
+    if(!doc) return;
+    const list=$('faq-list');list.replaceChildren();
+    const indexed=doc.rules.map((rule,i)=>({rule,i}));
+    for (const {rule,i} of pager.rows(indexed,({rule:r})=>[r.keyword,r.question,r.answer,...(r.aliases||[])].join(' '))) {
+      const row=ui.member('catalog-row faq-columns','','li');
+      const key=ui.member('row-main','','div');key.append(ui.member('',rule.keyword,'strong'));
+      const snippet=ui.member('row-answer',rule.question||rule.answer);
+      const count=ui.member('row-meta',rule.aliases?.length?ui.number.format(rule.aliases.length)+' صيغة':'—');
+      const edit=button('تعديل',()=>{
         if (busy) return;
-        editing = i; [rule.keyword, rule.question, rule.answer, (rule.aliases || []).join('\n')].forEach((v, n) => { $('faq-' + fields[n]).value = v; });
-        $('faq-cancel').hidden = false; $('faq-key').focus(); say('');
-      }), button('حذف', async () => {
-        if (busy || !window.confirm('حذف الرد المرتبط بعبارة «' + rule.keyword + '»؟')) return;
-        const rules = doc.rules.filter((_, n) => n !== i);
-        if (await save(rules, doc.enabled && !!rules.length)) { clear(); say('حُذف الرد.'); }
-      }));
-      li.append(key, p, actions); list.append(li);
-    });
-    controls();
+        editing=i;
+        [rule.keyword,rule.question,rule.answer,(rule.aliases||[]).join('\n')].forEach((v,n)=>{ $('faq-'+fields[n]).value=v; });
+        $('faq-editor-dialog-title').textContent='تعديل رد';
+        const d=$('faq-form').querySelector('.form-details');
+        if(d) d.open=Boolean(rule.question||rule.aliases?.length);
+        say('');ui.open('faq-editor-dialog');$('faq-key').focus();
+      });
+      const remove=button('حذف',async()=>{
+        if (busy || !window.confirm('حذف الرد المرتبط بعبارة «'+rule.keyword+'»؟')) return;
+        const rules=doc.rules.filter((_,n)=>n!==i);
+        if(await save(rules,doc.enabled&&!!rules.length)){clear();say('حُذف الرد.');}
+      });
+      row.append(key,snippet,count,ui.actions(rule.keyword,[edit,remove]));list.append(row);
+    }
   }
   async function save(rules, enabled, localOnly = doc?.localOnly === true) {
     if (busy || !doc) return false;
@@ -73,9 +95,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const [keyword, question, answer, variants] = fields.map(id => $('faq-' + id).value);
     const rules = [...doc.rules];
     rules[editing ?? rules.length] = { keyword, question, answer, aliases:variants.split(/[\n،]+/u).map(v=>v.trim()).filter(Boolean) };
-    if (await save(rules, doc.enabled)) { clear(); say('تم حفظ الرد.'); }
+    if (await save(rules, doc.enabled)) { clear(); ui.close('faq-editor-dialog'); say('تم حفظ الرد.'); }
   });
-  $('faq-cancel').addEventListener('click', clear);
+  $('faq-cancel').addEventListener('click',()=>{clear();ui.close('faq-editor-dialog');});
+  $('faq-new').addEventListener('click',()=>{clear();say('');ui.open('faq-editor-dialog');});
   $('faq-toggle').addEventListener('click', async () => {
     const enabled = !doc.enabled;
     if (enabled && !window.confirm('تفعيل الردود لأي شخص يرسل إحدى العبارات إلى رقم واتساب المرتبط؟')) return;

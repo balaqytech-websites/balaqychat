@@ -105,6 +105,12 @@ test('public entry point requires admin for page, questions and QR; mutations re
   const loginPage = await get('/panel/login');
   assert.match(await loginPage.text(),/كلمة المرور/);
   assert.equal(loginPage.headers['referrer-policy'],'same-origin');
+  const loginBody=await loginPage.text();
+  const inline=loginBody.match(/<script>([^]*?)<\/script>/)?.[1];
+  assert.ok(inline);
+  const inlineHash=createHash('sha256').update(inline).digest('base64');
+  assert.ok(loginPage.headers['content-security-policy'].includes("script-src 'sha256-"+inlineHash+"'"));
+  assert.match(loginBody,/id="show-password"/);
   assert.equal((await get('/panel/style.css')).status,200);
   for (const path of ['/panel/api/faq','/panel/api/whatsapp/qr','/panel/api/wathik-assistant']) assert.equal((await get(path)).status,401);
   assert.equal((await get('/api/faq')).status,404);

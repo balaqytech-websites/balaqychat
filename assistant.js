@@ -2,7 +2,8 @@
 document.addEventListener('DOMContentLoaded', () => {
   const $ = id => document.getElementById(id);
   let doc, editing = null, busy = false;
-  const say = line => { $('ai-status').textContent = line || ''; };
+  const ui=window.BalaqyUI, pager=ui.page('ai',drawRows);
+  const say = line => { for(const id of ['ai-status','ai-editor-status','ai-settings-status']) $(id).textContent=line||''; };
   const fieldNames = ['title','url','keywords','text'];
   const messages = {
     invalid:'أدخل عنوانًا ونصًا ورابط HTTPS عامًا من موقع وثيق، بدون رابط تسجيل دخول أو معاملات خاصة.',
@@ -19,34 +20,41 @@ document.addEventListener('DOMContentLoaded', () => {
     const el = document.createElement('button'); el.type='button'; el.className='secondary';
     el.textContent=label; el.addEventListener('click',fn); return el;
   }
-  function clear() { editing=null; $('ai-form').reset(); $('ai-cancel').hidden=true; }
+  function clear() { editing=null; $('ai-form').reset(); $('ai-editor-dialog-title').textContent='إضافة مصدر'; }
   function controls() {
-    for (const id of ['ai-save','ai-limit-save']) $(id).disabled=!doc || busy;
+    for (const id of ['ai-save','ai-limit-save','ai-new']) $(id).disabled=!doc || busy;
     $('ai-toggle').disabled=!doc || busy || (!doc.enabled && (!doc.ready || !doc.sources.some(s=>s.approved)));
     $('ai-preview-button').disabled=!doc || busy || !doc.ready || !doc.sources.some(s=>s.approved);
   }
   function render() {
-    const list=$('ai-sources'); list.replaceChildren();
     $('ai-empty').hidden=Boolean(doc.sources.length);
-    $('ai-connection').textContent=(!doc.ready ? 'مفتاح OpenAI غير مضبوط.' : doc.enabled ? 'المساعد مفعّل على واتساب.' : 'المفتاح مضبوط. المساعد متوقف على واتساب.')+
+    $('ai-connection').textContent=(!doc.ready ? 'مفتاح OpenAI غير مضبوط.' : doc.enabled ? 'خيار مساعد OpenAI على واتساب مفعّل.' : 'خيار مساعد OpenAI على واتساب متوقف.')+
       ' استخدام اليوم: '+doc.usedToday+' / '+doc.dailyLimit+'.';
     $('ai-limit').value=doc.dailyLimit;
-    $('ai-toggle').textContent=doc.enabled?'إيقاف المساعد':'تفعيل المساعد على واتساب';
-    doc.sources.forEach((item, i)=>{
-      const li=document.createElement('li'), label=document.createElement('strong'), actions=document.createElement('div');
-      label.textContent=item.title+' ('+(item.approved?'معتمد':'مسودة')+')';
-      actions.className='actions';
-      actions.append(button('تعديل',()=>{
+    $('ai-toggle').textContent=doc.enabled?'إيقاف مساعد OpenAI':'تفعيل المساعد على واتساب';
+    drawRows(); controls();
+  }
+  function drawRows() {
+    if(!doc) return;
+    const list=$('ai-sources'); list.replaceChildren();
+    for(const {item,i} of pager.rows(doc.sources.map((item,i)=>({item,i})),({item:r})=>[r.title,r.keywords,r.url].join(' '))) {
+      const row=ui.member('catalog-row source-columns','','li'), head=ui.member('row-main','','div');
+      const link=ui.member('','المصدر ↗','a');link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';
+      head.append(ui.member('',item.title,'strong'),link);
+      const state=ui.member('row-meta','','span');
+      state.append(ui.member('pill '+(item.approved?'':'neutral'),item.approved?'معتمد':'مسودة'));
+      const edit=button('تعديل',()=>{
         if (busy) return; editing=i; fieldNames.forEach(name=>{ $('ai-'+name).value=item[name]; });
-        $('ai-approved').checked=item.approved; $('ai-cancel').hidden=false; $('ai-title').focus();
-      }), button('حذف',async()=>{
+        $('ai-approved').checked=item.approved; $('ai-editor-dialog-title').textContent='تعديل مصدر';
+        say('');ui.open('ai-editor-dialog');$('ai-title').focus();
+      });
+      const remove=button('حذف',async()=>{
         if (busy || !window.confirm('حذف هذا المصدر من مساعد وثيق؟')) return;
         const sources=doc.sources.filter((_,n)=>n!==i);
         if (await save({sources,enabled:doc.enabled && sources.some(s=>s.approved)})) clear();
-      }));
-      li.append(label,actions); list.append(li);
-    });
-    controls();
+      });
+      row.append(head,state,ui.actions(item.title,[edit,remove]));list.append(row);
+    }
   }
   async function save(change) {
     if (!doc || busy) return false;
@@ -60,13 +68,14 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch { say('تعذّر الاتصال بالخادم.'); return false; }
     finally { busy=false; controls(); }
   }
-  $('ai-cancel').addEventListener('click',clear);
+  $('ai-cancel').addEventListener('click',()=>{clear();ui.close('ai-editor-dialog');});
+  $('ai-new').addEventListener('click',()=>{clear();say('');ui.open('ai-editor-dialog');});
   $('ai-form').addEventListener('submit',async e=>{
     e.preventDefault(); if (!doc || busy) return;
     const source=Object.fromEntries(fieldNames.map(name=>[name,$('ai-'+name).value]));
     source.approved=$('ai-approved').checked;
     const sources=[...doc.sources]; sources[editing ?? sources.length]=source;
-    if (await save({sources,enabled:doc.enabled && sources.some(s=>s.approved)})) clear();
+    if (await save({sources,enabled:doc.enabled && sources.some(s=>s.approved)})) {clear();ui.close('ai-editor-dialog');}
   });
   $('ai-limit-save').addEventListener('click',()=>{
     if ($('ai-limit').reportValidity()) save({dailyLimit:Number($('ai-limit').value)});

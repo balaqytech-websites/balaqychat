@@ -1,7 +1,50 @@
+window.BalaqyUI = (() => {
+  const $ = id => document.getElementById(id);
+  const number = new Intl.NumberFormat('ar');
+  const searchKey = value => String(value ?? '').normalize('NFKC').toLowerCase()
+    .replace(/[\u0640\u064B-\u065F\u0670]/gu,'').replace(/[أإآٱ]/gu,'ا').replace(/\s+/gu,' ').trim();
+  const open = id => { const d = $(id); if (d && !d.open) d.showModal?.(); };
+  const close = id => { const d = $(id); if (d?.open) d.close?.(); };
+  const member = (cls, text, tag='span') => {
+    const n=document.createElement(tag); n.className=cls; n.textContent=text; return n;
+  };
+  const actions = (label, buttons) => {
+    const d=document.createElement('details'); d.className='row-menu';
+    const h=member('','⋯','summary'), a=member('actions','','div');
+    h.setAttribute('aria-label','خيارات '+label);
+    for(const button of buttons){
+      button.addEventListener('click',()=>{d.open=false;});
+      a.append(button);
+    }
+    d.append(h,a); return d;
+  };
+  function page(prefix, rerender) {
+    let n=0;
+    const search=$(prefix+'-search'),prev=$(prefix+'-prev'),next=$(prefix+'-next'),caption=$(prefix+'-page-status');
+    const changed = () => {n=0; rerender();};
+    search.addEventListener('input',changed);
+    prev.addEventListener('click',()=>{if(n){n--;rerender();}});
+    next.addEventListener('click',()=>{if(!next.disabled){n++;rerender();}});
+    return {
+      changed,
+      rows(input, field) {
+        const q=searchKey(search.value), matches=q?input.filter(r=>searchKey(field(r)).includes(q)):input;
+        const size=8,last=Math.max(0,Math.ceil(matches.length/size)-1);
+        n=Math.min(n,last);
+        prev.disabled=n===0;next.disabled=n===last;
+        caption.textContent=matches.length ? (q?'نتائج البحث: ':'')+number.format(matches.length)+' · صفحة '+number.format(n+1)+' من '+number.format(last+1) : (q?'لا توجد نتائج مطابقة.':'لا توجد عناصر لعرضها.');
+        return matches.slice(n*size,(n+1)*size);
+      }
+    };
+  }
+  for(const node of document.querySelectorAll('[data-open-dialog]'))node.addEventListener('click',()=>open(node.getAttribute('data-open-dialog')));
+  for(const node of document.querySelectorAll('[data-close-dialog]'))node.addEventListener('click',()=>close(node.getAttribute('data-close-dialog')));
+  return {open,close,member,actions,page,number};
+})();
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const api = window.BalaqyKnowledge;
+  const api = window.BalaqyKnowledge, ui=window.BalaqyUI;
   const store = 'balaqychat.knowledge.v1';
   const max = 80;
   let editing = null;
@@ -13,6 +56,8 @@
     initial = saved.map(api.clean).filter(Boolean).slice(0, max);
   } catch { readFailed = true; }
   let entries = initial;
+  const paged=ui.page('entry',paint);
+  $('entry-filter').addEventListener('change',paged.changed);
 
   function commit(value) {
     try { localStorage.setItem(store, JSON.stringify(value)); }
@@ -22,11 +67,12 @@
     }
     entries = value;
     $('answer-region').hidden = true;
+    $('lab-message').hidden=true; $('lab-empty').hidden=false;
     paint();
     return true;
   }
   function screen() {
-    const choices = { assistant: 'مساعد وثيق', faq: 'لوحة بلاقي شات', lab: 'مختبر الردود', library: 'مصادر المعرفة', channel: 'قناة واتساب' };
+    const choices = { assistant: 'مساعد وثيق', faq: 'الردود التلقائية', lab: 'تجربة الرد', library: 'مصادر المعرفة', channel: 'قناة واتساب' };
     const selected = location.hash.slice(1);
     const current = Object.hasOwn(choices, selected) ? selected : 'faq';
     for (const id of Object.keys(choices)) $(id).hidden = current !== id;
@@ -34,7 +80,10 @@
       if (a.hash === '#' + current) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     });
-    document.querySelector('h1').textContent = choices[current];
+    $('page-title').textContent = choices[current];
+    $('breadcrumbs').textContent = 'إدارة الردود / '+choices[current];
+    $('live-badge').hidden = current !== 'faq';
+    for (const id of ['faq-editor-dialog','faq-settings-dialog','ai-editor-dialog','ai-settings-dialog','entry-editor-dialog']) ui.close(id);
   }
   function formLabels() {
     const faq = $('kind').value === 'faq';
@@ -45,16 +94,18 @@
     $('entry').reset();
     editing = null;
     $('save').textContent = 'احفظ المصدر';
-    $('cancel-edit').hidden = true;
+    $('cancel-edit').hidden = false;
+    $('entry-editor-dialog-title').textContent='إضافة مصدر';
     formLabels();
   }
   function paint() {
     $('total').textContent = new Intl.NumberFormat('ar').format(entries.length);
     $('empty').hidden = entries.length > 0;
     $('entries').replaceChildren();
-    for (const entry of entries) {
-      const row = document.createElement('li');
-      const detail = document.createElement('div');
+    const type=$('entry-filter').value;
+    for (const entry of paged.rows(type?entries.filter(e=>e.kind===type):entries,e=>e.title+' '+e.url)) {
+      const row = ui.member('catalog-row source-columns','','li');
+      const detail = ui.member('row-main','','div');
       const title = document.createElement('strong');
       title.textContent = entry.title;
       const link = document.createElement('a');
@@ -73,10 +124,11 @@
         $('body').value = entry.body;
         $('source').value = entry.url;
         $('save').textContent = 'احفظ التعديل';
+        $('entry-editor-dialog-title').textContent='تعديل مصدر';
         $('cancel-edit').hidden = false;
         $('form-status').textContent = '';
         formLabels();
-        $('title').focus();
+        ui.open('entry-editor-dialog'); $('title').focus();
       });
       const remove = document.createElement('button');
       remove.type = 'button'; remove.className = 'secondary'; remove.textContent = 'احذف';
@@ -85,17 +137,17 @@
         if (!confirm('حذف هذا المصدر من المعاينة؟')) return;
         if (!commit(entries.filter((row) => row.id !== entry.id))) return;
         if (editing === entry.id) reset();
-        $('form-status').textContent = 'حُذف المصدر.';
+        $('entry-status').textContent = 'حُذف المصدر.';
       });
-      const actions = document.createElement('div');
-      actions.className = 'actions'; actions.append(edit, remove);
-      row.append(detail, actions);
+      const meta=ui.member('row-meta',entry.kind==='faq'?'سؤال وجواب':'مقال');
+      row.append(detail, meta, ui.actions(entry.title,[edit,remove]));
       $('entries').append(row);
     }
   }
 
   $('kind').addEventListener('change', formLabels);
-  $('cancel-edit').addEventListener('click', () => { reset(); $('form-status').textContent = ''; });
+  $('entry-new').addEventListener('click',()=>{reset(); $('form-status').textContent=''; ui.open('entry-editor-dialog');});
+  $('cancel-edit').addEventListener('click', () => { reset(); $('form-status').textContent = ''; ui.close('entry-editor-dialog'); });
   $('entry').addEventListener('submit', (e) => {
     e.preventDefault();
     if (readFailed) {
@@ -118,9 +170,13 @@
     if (!commit(next)) return;
     reset();
     $('form-status').textContent = 'حُفظ المصدر على هذا المتصفح.';
+    $('entry-status').textContent = 'حُفظ المصدر على هذا المتصفح.';
+    ui.close('entry-editor-dialog');
   });
   $('preview').addEventListener('submit', (e) => {
     e.preventDefault();
+    $('lab-message').textContent = $('question').value;
+    $('lab-message').hidden = false; $('lab-empty').hidden = true;
     const result = api.answer($('question').value, entries);
     $('answer-state').textContent = result.status === 'answer' ? 'جواب موثّق من مصدرك' : 'يحتاج متابعة الفريق';
     $('answer-text').textContent = result.text;
@@ -136,14 +192,13 @@
 })();
 
 if (window.location?.pathname?.startsWith('/panel/')) {
-  const logout = document.getElementById('panel-logout');
-  logout.hidden = false;
-  logout.addEventListener('click',async () => {
-    logout.disabled = true;
+  const logouts=['panel-logout','mobile-logout'].map(id=>document.getElementById(id));
+  for(const logout of logouts){logout.hidden = false; logout.addEventListener('click',async () => {
+    for(const el of logouts)el.disabled = true;
     try {
       const r = await fetch('/panel/logout',{method:'POST'});
       if (!r.ok) throw Error();
       window.location.replace('/panel/login');
-    } catch { logout.disabled = false; logout.textContent = 'تعذّر الخروج، حاول مرة أخرى'; }
-  });
+    } catch { for(const el of logouts)el.disabled = false; logout.textContent = 'تعذّر الخروج، حاول مرة أخرى'; }
+  });}
 }

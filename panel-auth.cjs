@@ -43,7 +43,7 @@ function createPanelAuth(env = process.env, clock = Date.now) {
         '<p class="login-error" role="alert">اسم المستخدم أو كلمة المرور غير صحيحة.</p>' : ''));
       res.writeHead(200,{
         'Content-Type':'text/html; charset=utf-8','Content-Length':body.length,'Cache-Control':'private, no-store',
-        'Content-Security-Policy':"default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+        'Content-Security-Policy':"default-src 'none'; style-src 'self'; script-src 'sha256-wyE5fA9el2huh/WN+WpYzvZuWQgDDWZM86lVu9iSsq8='; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
         // A native form POST can send Origin: null under no-referrer.
         // Keep the origin for the same-origin form, but not for external destinations.
         'X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin',
