@@ -3,10 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>بلاقي شات | مختبر ردود وثيق</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="knowledge.js"></script>
+  <script defer src="qr.js"></script>
+  <script defer src="channel.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -62,7 +64,23 @@
         <div class="card"><h2>المصادر المحفوظة</h2><p class="muted" id="empty">ما في مصادر حتى الآن.</p><ul id="entries"></ul></div>
       </section>
       <section id="channel" hidden>
-        <div class="card"><span class="pill"><span aria-hidden="true"></span> غير متصلة</span><h2>قناة واتساب</h2><p>هذه النسخة لمعاينة الردود فقط. لا يوجد رمز QR أو تسجيل دخول إلى واتساب، ولا رسائل حقيقية.</p><p class="muted">قبل التفعيل، نختار طريقة الربط ونختبر التحويل لموظف عند غياب جواب من الموقع.</p><a class="quiet" href="#lab">الرجوع إلى مختبر الردود ↗</a></div>
+        <div class="card" id="wa-card">
+          <span class="pill" id="wa-pill" data-state="idle"><span aria-hidden="true"></span> <b id="wa-pill-text">غير متصلة</b></span>
+          <h2>قناة واتساب</h2>
+          <p>ربط رقم تجريبي واحد عبر رمز QR من منصة مناسب، لاختبار الاتصال فقط. لا رسائل صادرة ولا ردود تلقائية ولا قراءة للمحادثات.</p>
+          <p id="wa-detail" class="muted" role="status" aria-live="polite"></p>
+          <div id="wa-qr-box" class="qr-box" hidden><canvas id="wa-qr" width="0" height="0" role="img" aria-label="رمز QR مؤقت لربط واتساب"></canvas><p class="muted">الرمز مؤقت ولا يُحفظ.</p></div>
+          <button type="button" id="wa-start">اربط رقم الاختبار</button>
+          <p class="muted">استخدم رقمًا تجريبيًا فقط، وليس رقم عميل.</p>
+          <a class="quiet" href="#lab">الرجوع إلى مختبر الردود ↗</a>
+        </div>
+        <div class="card" id="rx-card">
+          <h2>اختبار الاستقبال</h2>
+          <p class="muted">بعد الضغط، تُراقَب نافذة دقيقتين فقط. أرسل «اختبار وثيق 01» من الرقم الثاني إلى رقم الاختبار. تُعرض الرسالة مرة واحدة ولا تُحفظ، ولا يُرسل أي رد.</p>
+          <p id="rx-status" role="status" aria-live="polite" class="muted"></p>
+          <blockquote id="rx-result" hidden></blockquote>
+          <button type="button" id="rx-start">بدء اختبار الاستقبال</button>
+        </div>
       </section>
       <noscript>فعّل JavaScript لاستخدام مختبر الردود.</noscript>
     </main>

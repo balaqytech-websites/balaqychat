@@ -52,7 +52,7 @@ test('library and preview flow save, survive reload, update and remove real sour
   assert.match(x['answer-state'].textContent,/متابعة الفريق/);
 });
 
-test('failed saves are not shown as successful, and channel stays disconnected', () => {
+test('failed saves are not shown as successful, and channel starts disconnected', () => {
   const ui = start(new Map(),true);
   const n = ui.nodes;
   n.title.value = 'كيف أجرّب وثيق؟'; n.body.value = 'نص اختبار فقط.'; n.source.value = 'https://wathik.com/faq';
@@ -62,5 +62,5 @@ test('failed saves are not shown as successful, and channel stays disconnected',
   ui.change('#channel');
   assert.equal(n.channel.hidden,false);
   assert.equal(n.lab.hidden,true);
-  assert.match(html,/لا يوجد رمز QR/);
+  assert.match(html,/لا رسائل صادرة/);
 });
