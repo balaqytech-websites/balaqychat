@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>بلاقي شات | مختبر ردود وثيق</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="knowledge.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="mark" aria-hidden="true">ب</span><div><strong>بلاقي شات</strong><small>مختبر ردود وثيق</small></div></div>
+      <nav aria-label="أقسام المعاينة">
+        <a href="#lab" aria-current="page"><span aria-hidden="true">◉</span> تجربة الرد</a>
+        <a href="#library"><span aria-hidden="true">▤</span> مصادر المعرفة</a>
+        <a href="#channel"><span aria-hidden="true">◇</span> قناة واتساب</a>
+      </nav>
+      <p class="side-note">المحتوى يُحفظ في هذا المتصفح فقط. لا يُرسل إلى أي خدمة.</p>
+    </aside>
+    <main>
+      <header class="top"><div><p class="eyebrow">وثيق / مساحة المعاينة</p><h1>مختبر الردود</h1></div><span class="pill"><span aria-hidden="true"></span> إرسال غير مفعّل</span></header>
+      <section id="lab">
+        <div class="hero"><p class="eyebrow">اختبر قبل الإرسال</p><h2>كيف سيردّ المساعد على عميل وثيق؟</h2><p>اكتب سؤالًا. إذا وجد المختبر جوابًا في مصادرك، سيعرض النص والمصدر. إذا لم يجده، سيقترح تحويل السؤال للفريق.</p></div>
+        <div class="grid">
+          <div class="card">
+            <h2>جرّب سؤال عميل</h2>
+            <form id="preview">
+              <label for="question">سؤال العميل</label>
+              <textarea id="question" placeholder="مثال: كيف أبدأ استخدام وثيق؟" maxlength="400" rows="3" required></textarea>
+              <button>جرّب الرد</button>
+            </form>
+            <div class="result" id="answer-region" role="status" aria-live="polite" hidden>
+              <strong id="answer-state"></strong><p id="answer-text"></p><p id="answer-source" class="muted"></p><a id="answer-link" target="_blank" rel="noopener noreferrer" hidden>افتح المصدر ↗</a>
+            </div>
+          </div>
+          <div class="card">
+            <h2>قاعدة المعرفة</h2><p><strong class="metric" id="total">٠</strong> مصدر محفوظ</p>
+            <p class="muted">النصوص التي تضيفها هنا هي كل ما يستخدمه المختبر. لا معلومات من الإنترنت ولا تخمين للأسعار.</p>
+            <a class="quiet" href="#library">أضف أول مصدر أو عدّل الموجود ↗</a>
+          </div>
+        </div>
+      </section>
+      <section id="library" hidden>
+        <div class="card">
+          <h2>مصادر المعرفة</h2><p class="muted">الصق سؤالًا وجوابه كما نُشر، أو عنوان المقال ونصه. لا تضف بيانات عملاء أو مفاتيح ربط.</p>
+          <form id="entry">
+            <label for="kind">نوع المصدر</label>
+            <select id="kind"><option value="faq">سؤال شائع</option><option value="article">مقال</option></select>
+            <label for="title" id="title-label">السؤال كما يظهر في الموقع</label>
+            <input id="title" maxlength="180" required>
+            <label for="body" id="body-label">نص الجواب المنشور</label>
+            <textarea id="body" rows="6" maxlength="18000" required></textarea>
+            <label for="source">رابط الصفحة في موقع وثيق</label>
+            <input id="source" type="url" required placeholder="https://wathik.com/…" dir="ltr">
+            <div class="actions"><button id="save">احفظ المصدر</button><button type="button" class="secondary" id="cancel-edit" hidden>إلغاء التعديل</button></div>
+            <p id="form-status" role="status"></p>
+          </form>
+        </div>
+        <div class="card"><h2>المصادر المحفوظة</h2><p class="muted" id="empty">ما في مصادر حتى الآن.</p><ul id="entries"></ul></div>
+      </section>
+      <section id="channel" hidden>
+        <div class="card"><span class="pill"><span aria-hidden="true"></span> غير متصلة</span><h2>قناة واتساب</h2><p>هذه النسخة لمعاينة الردود فقط. لا يوجد رمز QR أو تسجيل دخول إلى واتساب، ولا رسائل حقيقية.</p><p class="muted">قبل التفعيل، نختار طريقة الربط ونختبر التحويل لموظف عند غياب جواب من الموقع.</p><a class="quiet" href="#lab">الرجوع إلى مختبر الردود ↗</a></div>
+      </section>
+      <noscript>فعّل JavaScript لاستخدام مختبر الردود.</noscript>
+    </main>
+  </div>
+</body>
+</html>
