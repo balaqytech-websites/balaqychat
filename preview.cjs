@@ -5,6 +5,7 @@ const { join } = require('node:path');
 const whatsapp = require('./whatsapp.cjs');
 const receive = require('./receive.cjs');
 const { createFaq } = require('./faq.cjs');
+const { createAssistant } = require('./assistant.cjs');
 const { createHash, timingSafeEqual } = require('node:crypto');
 function admin(req,res,env) {
   const host = String(req.headers.host || '');
@@ -38,15 +39,17 @@ const routes = new Map([
   ['/channel.js', ['channel.js', js]],
   ['/app.js', ['app.js', js]],
   ['/faq.js', ['faq.js', js]],
+  ['/assistant.js', ['assistant.js', js]],
 ]);
 
-function createApp(config = whatsapp.loadConfig(), receiver = null, env = process.env) {
-  const faq = createFaq({config, env});
+function createApp(config = whatsapp.loadConfig(), receiver = null, env = process.env, options = {}) {
+  const assistant = createAssistant({env,doFetch:options.openaiFetch});
+  const faq = createFaq({config,env,assistant});
   return createServer(async (req, res) => {
     if (receive.handleWebhook(req, res, receiver || faq)) return;
     if (!admin(req, res, env)) return;
     if (receiver && receive.handleLocal(req, res, receiver)) return;
-    if (faq.handle(req, res)) return;
+    if (faq.handle(req,res) || assistant.handle(req,res)) return;
     if (whatsapp.handle(req, res, config)) return;
     if (!['GET','HEAD'].includes(req.method)) { res.writeHead(405, {Allow:'GET, HEAD'}).end(); return; }
     const route = routes.get(String(req.url || '').split('?')[0]);

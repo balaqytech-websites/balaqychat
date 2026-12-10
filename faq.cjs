@@ -56,7 +56,7 @@ function createStore(file, clock = Date.now) {
   return { get, set };
 }
 
-function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetch, store } = {}) {
+function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetch, store, assistant } = {}) {
   const file = env.BALAQY_FAQ_FILE || join(env.STATE_DIRECTORY || join(__dirname, 'data'), 'faq.json');
   store ||= createStore(file, clock);
   const secret = String(env.BALAQY_WEBHOOK_SECRET || '').trim();
@@ -76,16 +76,16 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
         typeof p.message_id !== 'string' || !p.message_id.trim() || p.message_id.length > 256) return ignore;
     const text = p.message_type === 'conversation' ? p.content?.conversation :
       p.message_type === 'extendedTextMessage' ? p.content?.extendedTextMessage?.text : null;
-    if (typeof text !== 'string' || text.length > 240) return ignore;
+    if (typeof text !== 'string' || text.length > 600 || !text.trim()) return ignore;
     if (!/^[0-9]{10,13}$/.test(String(p.timestamp))) return ignore;
     const t = Number(p.timestamp);
     const ms = t < 1e12 ? t * 1000 : t;
     if (ms < now - FRESH_MS || ms > now + 30000) return ignore;
     const doc = await store.get();
-    if (!doc.enabled || ms < Math.floor(doc.since / 1000) * 1000) return ignore;
     const key = clean(text);
     const rule = doc.rules.find(r => clean(r.keyword) === key);
-    if (!rule) return ignore;
+    if (rule && (!doc.enabled || ms < Math.floor(doc.since / 1000) * 1000)) return ignore;
+    if (!rule && !assistant) return ignore;
     const id = 'balaqyfaq-' + digest(JSON.stringify([config.sessionKey, p.remote_jid, p.message_id]));
     for (const [k, until] of recent) if (until <= now) recent.delete(k);
     if (recent.has(id)) return ignore;
@@ -93,12 +93,14 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
     recent.set(id, now + FRESH_MS + 30000);
     inflight++;
     try {
+      const reply = rule?.answer ?? (await assistant.respond(text, {chat:p.remote_jid,id,sent:ms})).text;
+      if (!reply) { recent.delete(id); return ignore; }
       // Reuse a stable receipt key even when the webhook is retried or this process restarts.
       const result = await doFetch(config.base + '/api/v1/messages/text', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(3500),
         headers: { 'x-api-key': config.apiKey, 'Content-Type': 'application/json' },
         body: JSON.stringify({ session_key: config.sessionKey, recipient_jid: p.remote_jid,
-          idempotency_key: id, text: rule.answer }),
+          idempotency_key: id, text: reply }),
       });
       await result.body?.cancel().catch(() => {});
       if (result.status === 202) return { code: 200, body: { status: 'queued' } };

@@ -11,6 +11,7 @@
   <script defer src="channel.js"></script>
   <script defer src="app.js"></script>
   <script defer src="faq.js"></script>
+  <script defer src="assistant.js"></script>
 </head>
 <body>
   <div class="shell">
@@ -18,6 +19,7 @@
       <div class="brand"><span class="mark" aria-hidden="true">ب</span><div><strong>بلاقي شات</strong><small>مختبر ردود وثيق</small></div></div>
       <nav aria-label="أقسام المعاينة">
         <a href="#faq" aria-current="page">✦ الردود التلقائية</a>
+        <a href="#assistant">✧ مساعد وثيق</a>
         <a href="#lab"><span aria-hidden="true">◉</span> تجربة الرد</a>
         <a href="#library"><span aria-hidden="true">▤</span> مصادر المعرفة</a>
         <a href="#channel"><span aria-hidden="true">◇</span> قناة واتساب</a>
@@ -39,6 +41,32 @@
         </div>
         <div class="card"><h2>الردود المحفوظة</h2><p id="faq-empty" class="muted">لا توجد ردود محفوظة.</p><ul id="faq-list"></ul>
           <button id="faq-toggle" type="button" disabled>تفعيل الردود التلقائية</button>
+        </div>
+      </section>
+      <section id="assistant" hidden>
+        <div class="hero"><p class="eyebrow">مساعد وثيق</p><h2>إجابات من مركز المساعدة</h2><p>ألصق مقتطفًا عامًا من مركز مساعدة وثيق ورابطه، ثم اعتمده للاستخدام. الردود المحفوظة بالكلمات المفتاحية لها الأولوية دائمًا.</p></div>
+        <div class="card">
+          <h2>مصدر جديد</h2>
+          <form id="ai-form">
+            <label for="ai-title">عنوان المقال</label><input id="ai-title" maxlength="140" required>
+            <label for="ai-url">الرابط العام على موقع وثيق</label><input type="url" id="ai-url" maxlength="380" dir="ltr" required placeholder="https://wathik.com/…">
+            <label for="ai-keywords">عبارات يبحث بها العملاء (اختياري)</label><input id="ai-keywords" maxlength="240" placeholder="إقفال الصندوق، فرق الصندوق، التسوية اليومية">
+            <label for="ai-text">نص المقال أو المقتطف المعتمد</label><textarea id="ai-text" maxlength="4500" rows="7" required></textarea>
+            <div class="actions"><label><input id="ai-approved" type="checkbox"> اعتماد هذا المحتوى للرد على العملاء</label></div>
+            <div class="actions"><button id="ai-save" disabled>حفظ المصدر</button><button id="ai-cancel" type="button" class="secondary" hidden>إلغاء التعديل</button></div>
+          </form>
+          <p id="ai-status" role="status"></p>
+        </div>
+        <div class="card"><h2>المصادر المحفوظة</h2><ul id="ai-sources"></ul><p id="ai-empty" class="muted">لا توجد مصادر محفوظة.</p></div>
+        <div class="card">
+          <h2>تشغيل المساعد</h2><p id="ai-connection" role="status" class="muted"></p>
+          <label for="ai-limit">الحد اليومي لطلبات OpenAI</label><input id="ai-limit" type="number" min="1" max="1500" step="1" value="300">
+          <p class="muted">الحد يشمل المعاينات. عند بلوغه تستمر الردود بالكلمات المفتاحية فقط.</p>
+          <div class="actions"><button id="ai-limit-save" type="button" disabled>حفظ الحد</button><button id="ai-toggle" type="button" disabled>تفعيل المساعد على واتساب</button></div>
+        </div>
+        <div class="card"><h2>معاينة اختيارية</h2><p class="muted">لا ترسل هذه المعاينة أي رسالة واتساب. لا تضع فيها بيانات عميل.</p>
+          <form id="ai-preview"><label for="ai-question">سؤال عن وثيق</label><input id="ai-question" maxlength="600" required><button id="ai-preview-button" disabled>معاينة المساعد</button></form>
+          <p id="ai-preview-result" class="faq-copy" role="status"></p>
         </div>
       </section>
       <section id="lab" hidden>

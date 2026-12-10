@@ -8,6 +8,7 @@ sha=$1
 tmp=$(mktemp -d /tmp/balaqychat-release.XXXXXXXX)
 release="/opt/balaqychat/releases/$sha"
 env_file=/etc/balaqychat/faq.env
+ai_env=/etc/balaqychat/openai.env
 drop=/etc/systemd/system/balaqychat.service.d/90-faq.conf
 inc=/etc/nginx/balaqychat-webhook.inc
 vhost=/etc/nginx/conf.d/vhosts/chat.balaqytech.com.ssl.conf
@@ -28,6 +29,7 @@ finish() {
     set +e
     restore "$backup/env" "$env_file"
     restore "$backup/drop" "$drop"
+    restore "$backup/openai" "$ai_env"
     restore "$backup/inc" "$inc"
     systemctl daemon-reload
     systemctl restart balaqychat.service
@@ -62,6 +64,15 @@ if [[ ! -f "$env_file" ]]; then
   printf 'MNASEB_API_KEY=%s\nBALAQY_PANEL_HOST=%s\nBALAQY_PANEL_HASH=%s\n' "$api_key" "$host" "$hash" > "$tmp/env"
   unset api_key hash
 fi
+if [[ ! -f "$ai_env" ]]; then
+  read -r -s -p 'مفتاح OpenAI للمساعد (Enter للتخطي): ' openai_key </dev/tty
+  echo
+  if [[ -n "$openai_key" ]]; then
+    [[ "$openai_key" =~ ^sk-[a-zA-Z0-9_-]{12,400}$ ]] || { echo 'Invalid OpenAI API key format.' >&2; exit 1; }
+    printf 'BALAQY_OPENAI_API_KEY=%s\n' "$openai_key" > "$tmp/openai"
+  fi
+  unset openai_key
+fi
 if [[ ! -d "$release" ]]; then
   chmod -R a+rX "$tmp/app"
   mv -- "$tmp/app" "$release"
@@ -72,15 +83,18 @@ backup=$(mktemp -d /root/balaqychat-faq-before.XXXXXXXX)
 cp -p -- "$inc" "$backup/inc"
 [[ ! -f "$env_file" ]] || cp -p -- "$env_file" "$backup/env"
 [[ ! -f "$drop" ]] || cp -p -- "$drop" "$backup/drop"
+[[ ! -f "$ai_env" ]] || cp -p -- "$ai_env" "$backup/openai"
 mkdir -p "$(dirname "$drop")"
 modified=1
 [[ ! -f "$tmp/env" ]] || install -m 600 "$tmp/env" "$env_file"
+[[ ! -f "$tmp/openai" ]] || install -m 600 "$tmp/openai" "$ai_env"
 cat > "$drop" <<UNIT
 [Service]
 WorkingDirectory=$release
 ExecStart=
 ExecStart=$node $release/preview.cjs
 EnvironmentFile=$env_file
+EnvironmentFile=-$ai_env
 StateDirectory=balaqychat-faq
 StateDirectoryMode=0700
 UNIT
@@ -115,9 +129,14 @@ done
 "$node" -e 'if (JSON.parse(require("fs").readFileSync(process.argv[1])).ready !== true) process.exit(1)' "$tmp/status"
 [[ "$(curl -sS -o /dev/null --max-time 5 -w '%{http_code}' -H "Host: $host" "$local_url/panel/")" == 401 ]]
 [[ "$(curl -sS -o /dev/null --max-time 5 -w '%{http_code}' -X POST --data '{}' "$local_url/webhooks/whatsapp/balaqychat")" == 401 ]]
+[[ "$(curl -sS -o /dev/null --max-time 5 -w '%{http_code}' -H "Host: $host" "$local_url/panel/api/wathik-assistant")" == 401 ]]
+curl -fsS --max-time 5 "$local_url/api/wathik-assistant" > "$tmp/ai-status"
+if [[ -f "$ai_env" ]]; then
+  "$node" -e 'if (JSON.parse(require("fs").readFileSync(process.argv[1])).ready !== true) process.exit(1)' "$tmp/ai-status"
+fi
 systemctl reload nginx
 modified=0
-echo 'BALAQYCHAT_FAQ_LIVE'
+echo 'BALAQYCHAT_WATHIK_ASSISTANT_LIVE'
 echo "اللوحة: https://$host/panel/"
 if [[ -n "${password:-}" ]]; then
   printf 'اسم الدخول: admin\nكلمة المرور (احفظها الآن ولا ترسلها في الشات): %s\n' "$password"

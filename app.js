@@ -26,7 +26,7 @@
     return true;
   }
   function screen() {
-    const choices = { faq: 'لوحة بلاقي شات', lab: 'مختبر الردود', library: 'مصادر المعرفة', channel: 'قناة واتساب' };
+    const choices = { assistant: 'مساعد وثيق', faq: 'لوحة بلاقي شات', lab: 'مختبر الردود', library: 'مصادر المعرفة', channel: 'قناة واتساب' };
     const selected = location.hash.slice(1);
     const current = Object.hasOwn(choices, selected) ? selected : 'faq';
     for (const id of Object.keys(choices)) $(id).hidden = current !== id;

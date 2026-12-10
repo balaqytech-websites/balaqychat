@@ -4,3 +4,4 @@
 #rx-result{margin:10px 0;padding:10px 14px;border-inline-start:4px solid var(--accent);background:#f3fbf9;border-radius:8px;white-space:pre-wrap}
 
 .faq-copy { white-space: pre-wrap; overflow-wrap: anywhere; }
+#assistant input[type="checkbox"] { width: auto; vertical-align: middle; }
