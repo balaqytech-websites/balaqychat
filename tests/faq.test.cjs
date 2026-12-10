@@ -120,8 +120,12 @@ test('public entry point requires admin for page, questions and QR; mutations re
   const [expires] = grant.headers['set-cookie'];
   assert.match(expires,/^__Host-balaqy_admin=[A-Za-z0-9_-]+; Max-Age=43200; Path=\/; Secure; HttpOnly; SameSite=Strict$/);
   const cookie = expires.split(';')[0];
+  assert.equal((await get('/panel/faq-wathik.json')).status,401);
+  assert.equal((await (await get('/panel/faq-wathik.json',{headers:{cookie}})).json()).length,44);
   const html = await (await get('/panel/',{headers:{cookie}})).text();
   assert.match(html,/الردود التلقائية/);
+  assert.match(html,/تفعيل المطابقة المرنة بدون OpenAI/);
+  assert.match(html,/إضافة حزمة ردود من مركز مساعدة وثيق/);
   assert.doesNotMatch(html,/بدء اختبار الاستقبال/);
   assert.equal((await get('/panel/faq.js',{headers:{cookie}})).status,200);
   const put = (origin, enabled) => get('/panel/api/faq',{method:'PUT',headers:{cookie,origin,'content-type':'application/json'},body:JSON.stringify({revision:0,enabled,rules})});
@@ -171,4 +175,71 @@ test('HTTP round trip: save live rules, receive signed inbound and enqueue one r
   assert.equal(requests[0].key,cfg.apiKey);
   assert.equal(requests[0].data.recipient_jid,'935001122334@s.whatsapp.net');
   assert.equal(requests[0].data.text,'نص الأسعار المحفوظ');
+});
+
+
+test('local mode answers rephrased signed requests without calling OpenAI, preserves exact priority, and throttles fallback', async t => {
+  const file=join(await dir(t),'faq.json');
+  let now=1796890000000;
+  const store=createStore(file,()=>now), sent=[];
+  const assistant={respond:async()=>{throw Error('OpenAI forbidden in local mode');}};
+  const faq=createFaq({config:cfg,env:{BALAQY_WEBHOOK_SECRET:secret},store,assistant,clock:()=>now,
+    doFetch:async (_url,opts)=>{sent.push(JSON.parse(opts.body)); return new Response(null,{status:202});}});
+  const fixture=[...rules,
+    {keyword:'ما هو وثيق',question:'ما هو وثيق؟',answer:'هذا رد التعريف الجديد'},
+    {keyword:'إضافة صندوق',question:'كيف أضيف حساب بنك أو صندوق؟',answer:'رد الصندوق'},
+    {keyword:'إضافة موظف',question:'كيف أضيف موظفًا وأحدد صلاحياته؟',answer:'رد الموظف'},
+    {keyword:'إضافة عملة',question:'كيف أضيف عملة وسعر صرفها؟',answer:'رد العملة',aliases:['ضبط سعر صرف']},
+  ];
+  await store.set({revision:0,enabled:true,localOnly:true,rules:fixture});
+  now+=2000;
+  let i=0;
+  const deliver=async (conversation, more={})=>{
+    const raw=Buffer.from(JSON.stringify(makeEvent(now,{message_id:'local-'+(++i),content:{conversation},...more})));
+    return faq.webhook(raw,sign(raw,now));
+  };
+  for (const [q,answer] of [
+    ['وثيق','تعريف وثيق'], ['إيش وثيق؟','هذا رد التعريف الجديد'], ['من وثيق','هذا رد التعريف الجديد'],
+    ['بكم الاشتراك؟','نص الأسعار المحفوظ'], ['كيف أغير سعر الصرف؟','رد العملة'], ['كم سعر الصرف؟','رد العملة'],
+    ['ضبط سعر صرف','رد العملة'], ['كيف أضيف محفظة؟','رد الصندوق'], ['ابغى اعرف كيف أضيف محفظة لو سمحت؟','رد الصندوق'],
+  ]) {
+    assert.equal((await deliver(q)).body.status,'queued');
+    assert.equal(sent.at(-1).text,answer);
+  }
+  assert.equal((await deliver('كيف أضيف حساب؟')).body.status,'queued');
+  assert.match(sent.at(-1).text,/إضافة صندوق.*إضافة موظف/);
+  assert.equal((await deliver('ما هي عاصمة بلجيكا؟')).body.status,'ignored');
+  assert.equal((await deliver('إضافة موظف')).body.status,'queued');
+  assert.equal(sent.at(-1).text,'رد الموظف');
+  assert.equal((await deliver('بكم الاشتراك؟',{session_key:'another-session'})).body.status,'ignored');
+  assert.equal((await deliver('السلام عليكم')).body.status,'ignored');
+  now+=46000;
+  assert.equal((await deliver('ما هي عاصمة بلجيكا؟')).body.status,'queued');
+  assert.match(sent.at(-1).text,/https:\/\/wathik.com\/help/);
+  const updated=await store.set({revision:1,enabled:false,rules:fixture});
+  assert.equal(updated.localOnly,true); // old clients omit the new preference
+  assert.deepEqual(updated.rules.at(-1).aliases,['ضبط سعر صرف']);
+  assert.equal((await deliver('بكم الاشتراك؟')).body.status,'ignored');
+  assert.equal((await deliver('موضوع خارج وثيق')).body.status,'ignored');
+});
+
+test('official Wathik pack uses allowlisted links, unique short replies and can be saved with existing rules', async t => {
+  const pack = require('../faq-wathik.json');
+  const store=createStore(join(await dir(t),'faq.json'));
+  assert.equal(pack.length,44);
+  for (const entry of pack) {
+    const link=entry.answer.match(/https:\/\/\S+$/)?.[0];
+    assert.ok(link);
+    const url=new URL(link);
+    assert.equal(url.origin,'https://wathik.com');
+    assert.match(url.pathname,/^\/(?:help\/|blog\/|faq$)/);
+    assert.ok(entry.answer.length <= 280);
+  }
+  const before = [...rules, ...Array.from({length:56},(_,i)=>({keyword:'رد محفوظ '+i, question:'', answer:'نص موجود'}))];
+  const doc=await store.set({revision:0,enabled:true,localOnly:true,rules:[...before,...pack]});
+  assert.equal(doc.rules.length,102);
+  assert.deepEqual(doc.rules.slice(0,58),before);
+  await assert.rejects(store.set({revision:1,enabled:true,localOnly:true,
+    rules:[...doc.rules,...Array.from({length:49},(_,i)=>({keyword:'رد إضافي '+i, question:'', answer:'نص جديد'}))]}), /invalid/);
+  assert.equal((await store.get()).rules.length,102);
 });

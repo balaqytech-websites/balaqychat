@@ -34,14 +34,19 @@
         <div class="card">
           <form id="faq-form">
             <label for="faq-key">الكلمة المفتاحية</label><input id="faq-key" required maxlength="120" placeholder="مثال: أسعار وثيق">
-            <label for="faq-question">السؤال (اختياري، للترتيب داخل اللوحة)</label><input id="faq-question" maxlength="180">
+            <label for="faq-question">السؤال (اختياري، يساعد على المطابقة المرنة)</label><input id="faq-question" maxlength="180">
+            <label for="faq-aliases">صيغ أخرى لنفس السؤال (اختياري، كل صيغة في سطر)</label><textarea id="faq-aliases" maxlength="1450" rows="3"></textarea>
             <label for="faq-answer">الرد الذي سيصل إلى العميل</label><textarea id="faq-answer" required maxlength="1800" rows="5"></textarea>
             <div class="actions"><button id="faq-save" disabled>حفظ الرد</button><button id="faq-cancel" type="button" class="secondary" hidden>إلغاء التعديل</button></div>
           </form>
           <p id="faq-status" role="status"></p>
         </div>
-        <div class="card"><h2>الردود المحفوظة</h2><p id="faq-empty" class="muted">لا توجد ردود محفوظة.</p><ul id="faq-list"></ul>
+        <div class="card"><h2>الردود المحفوظة</h2><p id="faq-empty" class="muted">لا توجد ردود محفوظة.</p>
+          <p id="faq-local-state" class="muted" role="status"></p>
+          <div class="actions"><button id="faq-local-toggle" type="button" class="secondary" disabled>تفعيل المطابقة المرنة بدون OpenAI</button>
+          <button id="faq-import" type="button" class="secondary" disabled>إضافة حزمة ردود من مركز مساعدة وثيق</button></div>
           <button id="faq-toggle" type="button" disabled>تفعيل الردود التلقائية</button>
+          <ul id="faq-list"></ul>
         </div>
       </section>
       <section id="assistant" hidden>

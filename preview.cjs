@@ -17,6 +17,7 @@ const routes = new Map([
   ['/channel.js', ['channel.js', js]],
   ['/app.js', ['app.js', js]],
   ['/faq.js', ['faq.js', js]],
+  ['/faq-wathik.json', ['faq-wathik.json', 'application/json; charset=utf-8']],
   ['/assistant.js', ['assistant.js', js]],
 ]);
 

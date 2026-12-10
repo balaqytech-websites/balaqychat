@@ -3,6 +3,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const { dirname, join } = require('node:path');
 const { verifySignature, sendJson, readBody } = require('./receive.cjs');
+const { compile, normalize } = require('./faq-match.cjs');
 const DB_LIMIT = 1024 * 1024;
 const FRESH_MS = 5 * 60 * 1000;
 const clean = value => value.normalize('NFKC').replace(/[\u0640\u064B-\u065F\u0670]/gu, '')
@@ -11,7 +12,8 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 const blank = () => ({ revision: 0, enabled: false, since: null, rules: [] });
 
 function validate(doc) {
-  if (!doc || typeof doc.enabled !== 'boolean' || !Array.isArray(doc.rules) || doc.rules.length > 100) throw new Error('invalid');
+  if (!doc || typeof doc.enabled !== 'boolean' || !Array.isArray(doc.rules) || doc.rules.length > 150) throw new Error('invalid');
+  if (doc.localOnly !== undefined && typeof doc.localOnly !== 'boolean') throw new Error('invalid');
   const keys = new Set();
   const rules = doc.rules.map(r => {
     if (!r || typeof r.keyword !== 'string' || typeof r.answer !== 'string' || typeof r.question !== 'string'
@@ -20,10 +22,19 @@ function validate(doc) {
     const key = clean(r.keyword);
     if (keys.has(key)) throw new Error('duplicate');
     keys.add(key);
-    return { keyword: r.keyword.trim(), question: r.question.trim(), answer: r.answer.trim() };
+    const aliases = r.aliases ?? [];
+    if (!Array.isArray(aliases) || aliases.length > 12 || aliases.some(a =>
+      typeof a !== 'string' || a.length > 120 || /[\u0000-\u001f\u007f]/u.test(a) || !normalize(a))) throw new Error('invalid');
+    const seen = new Set();
+    const unique = aliases.map(a => a.trim()).filter(a => {
+      const n = normalize(a);
+      if (seen.has(n)) return false;
+      seen.add(n); return true;
+    });
+    return { keyword: r.keyword.trim(), question: r.question.trim(), answer: r.answer.trim(), ...(unique.length ? {aliases:unique} : {}) };
   });
   if (doc.enabled && !rules.length) throw new Error('empty');
-  return { enabled: doc.enabled, rules };
+  return { enabled: doc.enabled, ...(doc.localOnly !== undefined ? {localOnly:doc.localOnly} : {}), rules };
 }
 
 function createStore(file, clock = Date.now) {
@@ -41,7 +52,7 @@ function createStore(file, clock = Date.now) {
     const run = queue.then(async () => {
       const prev = await get();
       if (!input || input.revision !== prev.revision) throw new Error('conflict');
-      const doc = { ...validate(input), revision: prev.revision + 1, since: input.enabled ? clock() : null };
+      const doc = { ...validate({ ...input, localOnly: input.localOnly === undefined ? prev.localOnly : input.localOnly }), revision: prev.revision + 1, since: input.enabled ? clock() : null };
       await fs.mkdir(dirname(file), { recursive: true, mode: 0o700 });
       const temp = file + '.' + randomUUID();
       try {
@@ -63,7 +74,8 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
   const ready = config.configured && secret.length >= 16 && secret !== config.apiKey;
   const ignore = { code: 200, body: { status: 'ignored' } };
   const recent = new Map();
-  let inflight = 0;
+  const quietUntil = new Map();
+  let compiled, revision, inflight = 0;
   async function webhook(raw, headers) {
     const now = clock();
     if (secret.length < 16 || secret === config.apiKey) return { code: 404, body: { error: 'not_found' } };
@@ -82,10 +94,18 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
     const ms = t < 1e12 ? t * 1000 : t;
     if (ms < now - FRESH_MS || ms > now + 30000) return ignore;
     const doc = await store.get();
-    const key = clean(text);
-    const rule = doc.rules.find(r => clean(r.keyword) === key);
-    if (rule && (!doc.enabled || ms < Math.floor(doc.since / 1000) * 1000)) return ignore;
-    if (!rule && !assistant) return ignore;
+
+    if (!compiled || doc.revision !== revision) {
+      compiled = compile(doc.rules, clean); revision = doc.revision;
+    }
+    const selected = compiled(text, doc.localOnly === true);
+    if ((doc.localOnly === true || selected.text) && (!doc.enabled || ms < Math.floor(doc.since / 1000) * 1000)) return ignore;
+    if (!selected.text && (doc.localOnly === true || !assistant)) return ignore;
+    const chat = selected.kind === 'fallback' ? digest(p.remote_jid) : null;
+    if (chat) {
+      for (const [k, until] of quietUntil) if (until <= now) quietUntil.delete(k);
+      if (quietUntil.has(chat) || quietUntil.size >= 3000) return ignore;
+    }
     const id = 'balaqyfaq-' + digest(JSON.stringify([config.sessionKey, p.remote_jid, p.message_id]));
     for (const [k, until] of recent) if (until <= now) recent.delete(k);
     if (recent.has(id)) return ignore;
@@ -93,7 +113,8 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
     recent.set(id, now + FRESH_MS + 30000);
     inflight++;
     try {
-      const reply = rule?.answer ?? (await assistant.respond(text, {chat:p.remote_jid,id,sent:ms})).text;
+      if (chat) quietUntil.set(chat, now + 45000);
+      const reply = selected.text ?? (await assistant.respond(text, {chat:p.remote_jid,id,sent:ms})).text;
       if (!reply) { recent.delete(id); return ignore; }
       // Reuse a stable receipt key even when the webhook is retried or this process restarts.
       const result = await doFetch(config.base + '/api/v1/messages/text', {
@@ -105,9 +126,11 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
       await result.body?.cancel().catch(() => {});
       if (result.status === 202) return { code: 200, body: { status: 'queued' } };
       recent.delete(id);
+      if (chat) quietUntil.delete(chat);
       return { code: 503, body: { error: 'reply_unavailable' } };
     } catch {
       recent.delete(id);
+      if (chat) quietUntil.delete(chat);
       return { code: 503, body: { error: 'reply_unavailable' } };
     } finally { inflight--; }
   }
