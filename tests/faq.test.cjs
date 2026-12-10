@@ -80,13 +80,13 @@ test('public entry point requires admin for page, questions and QR; mutations re
   const file = join(await dir(t), 'faq.json');
   const host = 'chat.balaqytech.com';
   const panelPassword = 'fake-password';
+  let clock = Date.now();
   const server = createApp({ ...cfg, configured:false }, null, {
     BALAQY_PANEL_HOST:host, BALAQY_PANEL_HASH:createHash('sha256').update(panelPassword).digest('hex'),
     BALAQY_FAQ_FILE:file, BALAQY_WEBHOOK_SECRET:secret,
-  });
+  }, {clock:()=>clock});
   const port = await new Promise(r => server.listen(0,'127.0.0.1',() => r(server.address().port)));
   t.after(() => new Promise(r => server.close(r)));
-  const auth = 'Basic ' + Buffer.from('admin:'+panelPassword).toString('base64');
   const get = (path, opts = {}) => new Promise((resolve, reject) => {
     const req = require('node:http').request({host:'127.0.0.1',port,path,method:opts.method,
       headers:{host,...opts.headers}}, res => {
@@ -94,23 +94,46 @@ test('public entry point requires admin for page, questions and QR; mutations re
       res.on('data', b => chunks.push(b)); res.on('error', reject);
       res.on('end', () => {
         const body = Buffer.concat(chunks).toString();
-        resolve({status:res.statusCode, text:async () => body,json:async () => JSON.parse(body)});
+        resolve({status:res.statusCode, headers:res.headers, text:async () => body,json:async () => JSON.parse(body)});
       });
     }); req.on('error', reject); req.end(opts.body);
   });
-  for (const path of ['/panel/','/panel/api/faq','/panel/api/whatsapp/qr']) {
-    assert.equal((await get(path)).status,401);
-  }
+  const enter = await get('/panel/');
+  assert.equal(enter.status,303);
+  assert.equal(enter.headers.location,'/panel/login');
+  assert.equal(enter.headers['www-authenticate'],undefined);
+  assert.match(await (await get('/panel/login')).text(),/كلمة المرور/);
+  assert.equal((await get('/panel/style.css')).status,200);
+  for (const path of ['/panel/api/faq','/panel/api/whatsapp/qr','/panel/api/wathik-assistant']) assert.equal((await get(path)).status,401);
   assert.equal((await get('/api/faq')).status,404);
-  const html = await (await get('/panel/',{headers:{authorization:auth}})).text();
+  const post = (path, origin, password, cookie) => get('/panel/'+path,{method:'POST',headers:{origin,'content-type':'application/x-www-form-urlencoded',...(cookie && {cookie})},body:new URLSearchParams({username:'admin',password}).toString()});
+  assert.equal((await post('login','https://outside.example',panelPassword)).status,403);
+  const denied = await post('login','https://'+host,'wrong');
+  assert.equal(denied.headers.location,'/panel/login?error=1');
+  assert.equal(denied.headers['set-cookie'],undefined);
+  const grant = await post('login','https://'+host,panelPassword);
+  assert.equal(grant.status,303);
+  assert.equal(grant.headers.location,'/panel/');
+  const [expires] = grant.headers['set-cookie'];
+  assert.match(expires,/^__Host-balaqy_admin=[A-Za-z0-9_-]+; Max-Age=43200; Path=\/; Secure; HttpOnly; SameSite=Strict$/);
+  const cookie = expires.split(';')[0];
+  const html = await (await get('/panel/',{headers:{cookie}})).text();
   assert.match(html,/الردود التلقائية/);
   assert.doesNotMatch(html,/بدء اختبار الاستقبال/);
-  assert.equal((await get('/panel/faq.js',{headers:{authorization:auth}})).status,200);
-  const put = (origin, enabled) => get('/panel/api/faq',{method:'PUT',headers:{authorization:auth,origin,'content-type':'application/json'},body:JSON.stringify({revision:0,enabled,rules})});
+  assert.equal((await get('/panel/faq.js',{headers:{cookie}})).status,200);
+  const put = (origin, enabled) => get('/panel/api/faq',{method:'PUT',headers:{cookie,origin,'content-type':'application/json'},body:JSON.stringify({revision:0,enabled,rules})});
   assert.equal((await put('https://wrong.example',false)).status,403);
   assert.equal((await put('https://'+host,true)).status,409);
   assert.equal((await put('https://'+host,false)).status,200);
-  assert.equal((await (await get('/panel/api/faq',{headers:{authorization:auth}})).json()).rules.length,2);
+  assert.equal((await (await get('/panel/api/faq',{headers:{cookie}})).json()).rules.length,2);
+  assert.equal((await post('logout','https://outside.example','',cookie)).status,403);
+  assert.equal((await post('logout','https://'+host,'',cookie)).status,303);
+  assert.equal((await get('/panel/api/faq',{headers:{cookie}})).status,401);
+  const renewed = (await post('login','https://'+host,panelPassword)).headers['set-cookie'][0].split(';')[0];
+  clock += 43200001;
+  assert.equal((await get('/panel/api/faq',{headers:{cookie:renewed}})).status,401);
+  for(let i=0;i<10;i++) assert.equal((await post('login','https://'+host,'bad')).status,303);
+  assert.equal((await post('login','https://'+host,'bad')).status,429);
   const rej=await get('/webhooks/whatsapp/balaqychat',{method:'POST',body:'{}'});
   assert.equal(rej.status,401);
 });

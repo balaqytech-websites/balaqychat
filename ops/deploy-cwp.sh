@@ -127,7 +127,7 @@ for _ in 1 2 3 4 5; do
   sleep 1
 done
 "$node" -e 'if (JSON.parse(require("fs").readFileSync(process.argv[1])).ready !== true) process.exit(1)' "$tmp/status"
-[[ "$(curl -sS -o /dev/null --max-time 5 -w '%{http_code}' -H "Host: $host" "$local_url/panel/")" == 401 ]]
+[[ "$(curl -sS -o /dev/null --max-time 5 -w '%{http_code}' -H "Host: $host" "$local_url/panel/api/faq")" == 401 ]]
 [[ "$(curl -sS -o /dev/null --max-time 5 -w '%{http_code}' -X POST --data '{}' "$local_url/webhooks/whatsapp/balaqychat")" == 401 ]]
 [[ "$(curl -sS -o /dev/null --max-time 5 -w '%{http_code}' -H "Host: $host" "$local_url/panel/api/wathik-assistant")" == 401 ]]
 curl -fsS --max-time 5 "$local_url/api/wathik-assistant" > "$tmp/ai-status"

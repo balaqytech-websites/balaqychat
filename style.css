@@ -5,3 +5,10 @@
 
 .faq-copy { white-space: pre-wrap; overflow-wrap: anywhere; }
 #assistant input[type="checkbox"] { width: auto; vertical-align: middle; }
+.login-page { min-height: 100vh; display: grid; place-items: center; padding: 1rem; }
+.login-card { width: min(100%, 28rem); padding: clamp(1.25rem, 5vw, 2.5rem); }
+.login-card .brand { color: #112c31; margin-bottom: 1.5rem; }
+.login-card .brand small { color: #496769; }
+.login-card button { width: 100%; margin-top: 1rem; }
+.login-error { background: #fce8e7; color: #7a201e; padding: .75rem; border-radius: .65rem; }
+#panel-logout:not([hidden]) { margin-top: 1rem; }

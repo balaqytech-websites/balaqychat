@@ -6,29 +6,7 @@ const whatsapp = require('./whatsapp.cjs');
 const receive = require('./receive.cjs');
 const { createFaq } = require('./faq.cjs');
 const { createAssistant } = require('./assistant.cjs');
-const { createHash, timingSafeEqual } = require('node:crypto');
-function admin(req,res,env) {
-  const host = String(req.headers.host || '');
-  const port = req.socket.localPort;
-  if (['127.0.0.1:' + port, 'localhost:' + port].includes(host)) {
-    req.balaqyOrigin = 'http://' + host; return true;
-  }
-  if (!env.BALAQY_PANEL_HOST || env.BALAQY_PANEL_HOST !== host || !/^\/panel\//.test(req.url)) {
-    res.writeHead(404).end(); return false;
-  }
-  const hash = env.BALAQY_PANEL_HASH || '';
-  if (!/^[a-f0-9]{64}$/.test(hash)) { res.writeHead(404).end(); return false; }
-  const token = /^Basic ([A-Za-z0-9+/=]{1,512})$/.exec(req.headers.authorization || '');
-  const input = token && Buffer.from(token[1], 'base64').toString('utf8');
-  if (!input || !input.startsWith('admin:') || !timingSafeEqual(
-    createHash('sha256').update(input.slice(6)).digest(), Buffer.from(hash,'hex'))) {
-    res.writeHead(401, {'WWW-Authenticate':'Basic realm="BalaqyChat", charset="UTF-8"', 'Cache-Control':'no-store'}).end();
-    return false;
-  }
-  req.balaqyOrigin = 'https://' + host;
-  req.url = req.url.slice('/panel'.length);
-  return true;
-}
+const { createPanelAuth } = require('./panel-auth.cjs');
 const js = 'text/javascript; charset=utf-8';
 const routes = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -43,11 +21,12 @@ const routes = new Map([
 ]);
 
 function createApp(config = whatsapp.loadConfig(), receiver = null, env = process.env, options = {}) {
+  const guard = createPanelAuth(env, options.clock);
   const assistant = createAssistant({env,doFetch:options.openaiFetch});
   const faq = createFaq({config,env,assistant});
   return createServer(async (req, res) => {
     if (receive.handleWebhook(req, res, receiver || faq)) return;
-    if (!admin(req, res, env)) return;
+    if (!guard(req, res)) return;
     if (receiver && receive.handleLocal(req, res, receiver)) return;
     if (faq.handle(req,res) || assistant.handle(req,res)) return;
     if (whatsapp.handle(req, res, config)) return;

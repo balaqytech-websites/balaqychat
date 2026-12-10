@@ -134,3 +134,16 @@
   paint(); screen(); formLabels();
   if (readFailed) $('form-status').textContent = 'تعذّر تحميل تخزين المتصفح. لا تعتمد على الحفظ في هذه الجلسة.';
 })();
+
+if (window.location?.pathname?.startsWith('/panel/')) {
+  const logout = document.getElementById('panel-logout');
+  logout.hidden = false;
+  logout.addEventListener('click',async () => {
+    logout.disabled = true;
+    try {
+      const r = await fetch('/panel/logout',{method:'POST'});
+      if (!r.ok) throw Error();
+      window.location.replace('/panel/login');
+    } catch { logout.disabled = false; logout.textContent = 'تعذّر الخروج، حاول مرة أخرى'; }
+  });
+}

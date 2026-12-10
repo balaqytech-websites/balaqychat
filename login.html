@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>تسجيل الدخول | بلاقي شات</title>
+  <link rel="stylesheet" href="/panel/style.css">
+</head>
+<body class="login-page">
+  <main class="card login-card">
+    <div class="brand"><span class="mark" aria-hidden="true">ب</span><div><strong>بلاقي شات</strong><small>لوحة إدارة واتساب</small></div></div>
+    <h1>تسجيل الدخول</h1>
+    <p class="muted">أدخل بيانات حساب لوحة بلاقي شات.</p>
+    <!--LOGIN_ERROR-->
+    <form action="/panel/login" method="post">
+      <label for="username">اسم المستخدم</label>
+      <input id="username" name="username" autocomplete="username" maxlength="40" autocapitalize="off" dir="ltr" required>
+      <label for="password">كلمة المرور</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" dir="ltr" required>
+      <button type="submit">تسجيل الدخول</button>
+    </form>
+  </main>
+</body>
+</html>
