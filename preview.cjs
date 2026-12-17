@@ -25,7 +25,7 @@ function createApp(config = whatsapp.loadConfig(), receiver = null, env = proces
   const guard = createPanelAuth(env, options.clock);
   const assistant = createAssistant({env,doFetch:options.openaiFetch});
   const control = whatsapp.sessionControl(config,env);
-  const faq = createFaq({config,env,assistant,currentSession:control.current});
+  const faq = createFaq({config,env,assistant,geminiFetch:options.geminiFetch,currentSession:control.current});
   return createServer(async (req, res) => {
     if (receive.handleWebhook(req, res, receiver || faq)) return;
     if (!guard(req, res)) return;

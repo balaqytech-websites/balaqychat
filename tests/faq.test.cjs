@@ -219,7 +219,9 @@ test('local mode answers rephrased signed requests without calling OpenAI, prese
   assert.equal((await deliver('إضافة موظف')).body.status,'queued');
   assert.equal(sent.at(-1).text,'رد الموظف');
   assert.equal((await deliver('بكم الاشتراك؟',{session_key:'another-session'})).body.status,'ignored');
-  assert.equal((await deliver('السلام عليكم')).body.status,'ignored');
+  assert.equal((await deliver('السلام عليكم')).body.status,'queued');
+  assert.match(sent.at(-1).text,/أهلًا/);
+  assert.equal((await deliver('سلام')).body.status,'ignored');
   now+=46000;
   assert.equal((await deliver('ما هي عاصمة بلجيكا؟')).body.status,'queued');
   assert.match(sent.at(-1).text,/https:\/\/wathik.com\/help/);
@@ -249,4 +251,67 @@ test('official Wathik pack uses allowlisted links, unique short replies and can 
   await assert.rejects(store.set({revision:1,enabled:true,localOnly:true,
     rules:[...doc.rules,...Array.from({length:49},(_,i)=>({keyword:'رد إضافي '+i, question:'', answer:'نص جديد'}))]}), /invalid/);
   assert.equal((await store.get()).rules.length,102);
+});
+
+test('local ambiguity uses Gemini only for the test sender and sends the stored answer verbatim', async t=>{
+  const home=await dir(t);
+  let now=1796890000000, i=0;
+  const gemini=[],sent=[];
+  const store=createStore(join(home,'faq.json'),()=>now);
+  const env={STATE_DIRECTORY:home,BALAQY_WEBHOOK_SECRET:secret,BALAQY_GEMINI_FAQ_ENABLED:'true',
+    BALAQY_GEMINI_API_KEY:'fake-gemini-key-only-for-test',BALAQY_GEMINI_FAQ_TEST_JID:'967700000001@s.whatsapp.net'};
+  const faq=createFaq({config:cfg,env,store,clock:()=>now,
+    assistant:{respond:async()=>{throw Error('OpenAI not used');}},
+    doFetch:async(_url,opts)=>{sent.push(JSON.parse(opts.body));return new Response(null,{status:202});},
+    geminiFetch:async(url,opts)=>{
+      gemini.push({url,body:JSON.parse(opts.body)});
+      return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:'{"pick":1}'}]}}]});
+    }});
+  await store.set({revision:0,enabled:true,localOnly:true,rules:[
+    {keyword:'ما هو وثيق',question:'ما هو وثيق؟',answer:'تعريف وثيق المعتمد'},
+    {keyword:'إقفال السنة',question:'كيف أقفل السنة المالية؟',answer:'الرد المعتمد للإقفال https://wathik.com/help/accounting'},
+    {keyword:'أسعار وثيق',question:'كم سعر الاشتراك؟',answer:'رد الأسعار المعتمد'},
+    {keyword:'إضافة عملة',question:'كيف أضيف عملة وسعر صرفها؟',answer:'رد العملة المعتمد'},
+  ]});
+  const deliver=async (text, remote_jid='967700000001@s.whatsapp.net')=>{
+    now+=46000;
+    const raw=Buffer.from(JSON.stringify(makeEvent(now,{remote_jid,message_id:'gemini-'+(++i),content:{conversation:text}})));
+    return faq.webhook(raw,sign(raw,now));
+  };
+  await deliver('وش هو وثيق؟');
+  assert.equal(sent.at(-1).text,'تعريف وثيق المعتمد');
+  await deliver('كم سعر الصرف؟');
+  assert.equal(sent.at(-1).text,'رد العملة المعتمد');
+  await deliver('احتاج اقفال الدفاتر المتراكمة','967700000002@s.whatsapp.net');
+  await deliver('احتاج اقفال الدفاتر المتراكمة 123456');
+  assert.equal(gemini.length,0);
+  await deliver('احتاج اقفال الدفاتر المتراكمة');
+  assert.equal(sent.at(-1).text,'الرد المعتمد للإقفال https://wathik.com/help/accounting');
+  assert.equal(gemini.length,1);
+  const payload=JSON.stringify(gemini[0].body);
+  assert.equal(gemini[0].url,'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
+  assert.ok(payload.includes('اقفال الدفاتر'));
+  assert.doesNotMatch(payload,/967700000001|الرد المعتمد|wathik\.com\/help|123456/);
+  await deliver('احتاج اقفال الدفاتر المتراكمة');
+  assert.equal(gemini.length,1);
+  assert.equal(JSON.parse(await fs.readFile(join(home,'wathik-gemini-faq-usage.json'),'utf8')).count,1);
+});
+
+test('Gemini fails closed on invalid IDs, response error, and persisted quota exhaustion', async t=>{
+  const {createGeminiFaq}=require('../gemini-faq.cjs');
+  const home=await dir(t), sender='967700000001@s.whatsapp.net', now=1796890000000;
+  let called=0;
+  const options={env:{STATE_DIRECTORY:home,BALAQY_GEMINI_FAQ_ENABLED:'true',
+    BALAQY_GEMINI_API_KEY:'fake-gemini-key-only-for-test',BALAQY_GEMINI_FAQ_TEST_JID:sender},clock:()=>now,
+    doFetch:async()=>{
+      if(++called===1) return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:'{"pick":9}'}]}}]});
+      return new Response(null,{status:429});
+    }};
+  const choices=[{keyword:'إقفال السنة',answer:'نص ثابت'}], question='احتاج اقفال الدفاتر المتراكمة';
+  assert.equal(await createGeminiFaq(options).choose(question,choices,sender,1),null);
+  assert.equal(await createGeminiFaq(options).choose(question,choices,sender,1),null);
+  const day=new Date(now).toISOString().slice(0,10);
+  await fs.writeFile(join(home,'wathik-gemini-faq-usage.json'),JSON.stringify({day,count:25}));
+  assert.equal(await createGeminiFaq(options).choose(question,choices,sender,1),null);
+  assert.equal(called,2);
 });

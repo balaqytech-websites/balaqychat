@@ -245,4 +245,4 @@ function createAssistant({env = process.env, clock = Date.now, doFetch = fetch} 
   }
   return {respond,handle};
 }
-module.exports = {createAssistant,passages,redact,supportUrl};
+module.exports = {createAssistant,passages,redact,supportUrl,jsonFile};

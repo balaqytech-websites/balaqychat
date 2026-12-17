@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const { dirname, join } = require('node:path');
 const { verifySignature, sendJson, readBody } = require('./receive.cjs');
 const { compile, normalize } = require('./faq-match.cjs');
+const { createGeminiFaq } = require('./gemini-faq.cjs');
 const DB_LIMIT = 1024 * 1024;
 const FRESH_MS = 5 * 60 * 1000;
 const clean = value => value.normalize('NFKC').replace(/[\u0640\u064B-\u065F\u0670]/gu, '')
@@ -67,12 +68,13 @@ function createStore(file, clock = Date.now) {
   return { get, set };
 }
 
-function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetch, store, assistant, currentSession = async () => config.sessionKey } = {}) {
+function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetch, store, assistant, geminiFetch, currentSession = async () => config.sessionKey } = {}) {
   const file = env.BALAQY_FAQ_FILE || join(env.STATE_DIRECTORY || join(__dirname, 'data'), 'faq.json');
   store ||= createStore(file, clock);
   const secret = String(env.BALAQY_WEBHOOK_SECRET || '').trim();
   const ready = config.configured && secret.length >= 16 && secret !== config.apiKey;
   const ignore = { code: 200, body: { status: 'ignored' } };
+  const gemini = createGeminiFaq({env,clock,doFetch:geminiFetch});
   const recent = new Map();
   const quietUntil = new Map();
   let compiled, revision, inflight = 0;
@@ -104,7 +106,7 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
     const selected = compiled(text, doc.localOnly === true);
     if ((doc.localOnly === true || selected.text) && (!doc.enabled || ms < Math.floor(doc.since / 1000) * 1000)) return ignore;
     if (!selected.text && (doc.localOnly === true || !assistant)) return ignore;
-    const chat = selected.kind === 'fallback' ? digest(p.remote_jid) : null;
+    const chat = ['fallback','greeting'].includes(selected.kind) ? digest(selected.kind+':'+p.remote_jid) : null;
     if (chat) {
       for (const [k, until] of quietUntil) if (until <= now) quietUntil.delete(k);
       if (quietUntil.has(chat) || quietUntil.size >= 3000) return ignore;
@@ -117,7 +119,9 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
     inflight++;
     try {
       if (chat) quietUntil.set(chat, now + 45000);
-      const reply = selected.text ?? (await assistant.respond(text, {chat:p.remote_jid,id,sent:ms})).text;
+      const picked = doc.localOnly === true && selected.candidates?.length
+        ? await gemini.choose(text,selected.candidates,p.remote_jid,doc.revision) : null;
+      const reply = picked ?? selected.text ?? (await assistant.respond(text, {chat:p.remote_jid,id,sent:ms})).text;
       if (!reply) { recent.delete(id); return ignore; }
       // Reuse a stable receipt key even when the webhook is retried or this process restarts.
       if(await currentSession()!==sessionKey) { recent.delete(id); if(chat)quietUntil.delete(chat); return ignore; }
