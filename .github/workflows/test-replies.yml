@@ -14,3 +14,4 @@ jobs:
         with:
           node-version: '22'
       - run: node --test
+      - run: bash -n ops/enable-gemini-faq.sh

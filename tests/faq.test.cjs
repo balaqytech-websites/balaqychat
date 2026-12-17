@@ -290,7 +290,9 @@ test('local ambiguity uses Gemini only for the test sender and sends the stored 
   assert.equal(gemini.length,1);
   const payload=JSON.stringify(gemini[0].body);
   assert.equal(gemini[0].url,'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
-  assert.ok(payload.includes('اقفال الدفاتر'));
+  assert.ok(payload.includes('الإقفال'));
+  assert.ok(payload.includes('الدفاتر'));
+  assert.doesNotMatch(payload,/المتراكمة|احتاج/);
   assert.doesNotMatch(payload,/967700000001|الرد المعتمد|wathik\.com\/help|123456/);
   await deliver('احتاج اقفال الدفاتر المتراكمة');
   assert.equal(gemini.length,1);
@@ -314,4 +316,25 @@ test('Gemini fails closed on invalid IDs, response error, and persisted quota ex
   await fs.writeFile(join(home,'wathik-gemini-faq-usage.json'),JSON.stringify({day,count:25}));
   assert.equal(await createGeminiFaq(options).choose(question,choices,sender,1),null);
   assert.equal(called,2);
+});
+
+test('live Gemini receives only fixed public vocabulary, without the customer text or literal FAQ strings', async t=>{
+  const {createGeminiFaq}=require('../gemini-faq.cjs');
+  const home=await dir(t);
+  const sent=[];
+  const handler=createGeminiFaq({
+    env:{STATE_DIRECTORY:home,BALAQY_GEMINI_FAQ_ENABLED:'true',BALAQY_GEMINI_FAQ_MODE:'live',
+      BALAQY_GEMINI_API_KEY:'fake-key-for-live-suite-test'},
+    doFetch:async (url,opts)=>{
+      sent.push(opts.body);return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:'{"pick":1}'}]}}]});
+    }
+  });
+  const candidates=[{keyword:'إقفال السنة',question:'إقفال السنة السرية',answer:'رد محفوظ'}];
+  assert.equal(await handler.choose('أحمد الدوسري يسأل عن اقفال الدفاتر',candidates,'967700000002@s.whatsapp.net',1),'رد محفوظ');
+  assert.equal(sent.length,1);
+  const input=JSON.parse(JSON.parse(sent[0]).contents[0].parts[0].text);
+  assert.ok(input.questionTopics.includes('الإقفال'));
+  assert.doesNotMatch(sent[0],/الدوسري|أحمد|السرية|967700000002|رد محفوظ|يسأل/);
+  assert.equal(await handler.choose('اقفال فاتورة 12439',candidates,'967700000002@s.whatsapp.net',1),null);
+  assert.equal(sent.length,1);
 });

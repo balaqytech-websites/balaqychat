@@ -146,7 +146,7 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
   function handle(req, res) {
     if (req.url !== '/api/faq') return false;
     if (req.method === 'GET') {
-      store.get().then(doc => sendJson(res, 200, { ...doc, ready }), () => sendJson(res, 500, { error: 'storage' }));
+      store.get().then(doc => sendJson(res, 200, { ...doc, ready, geminiReady: gemini.ready && doc.enabled && doc.localOnly === true }), () => sendJson(res, 500, { error: 'storage' }));
     } else if (req.method === 'PUT') {
       if (req.headers.origin !== req.balaqyOrigin || !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
         sendJson(res, 403, { error: 'forbidden' }); return true;
