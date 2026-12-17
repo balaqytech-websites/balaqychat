@@ -56,7 +56,6 @@ git -C "$tmp" archive "$sha" | tar -x -C "$tmp/app"
 (cd "$tmp/app" && "$node" --test)
 read -r -s -p 'Gemini API key (hidden): ' key </dev/tty
 printf '\n'
-key=${key% || { echo 'STOP: invalid Gemini key format' >&2; exit 1; }
 printf 'BALAQY_GEMINI_API_KEY=%s\nBALAQY_GEMINI_FAQ_ENABLED=true\nBALAQY_GEMINI_FAQ_MODE=live\n' "$key" > "$tmp/gemini.env"
 unset key
 
@@ -109,7 +108,6 @@ for _ in 1 2 3 4 5; do
 done
 echo 'STOP: Gemini FAQ service did not pass its health check' >&2
 exit 1
-\r'}
 [[ $key =~ ^[A-Za-z0-9_][A-Za-z0-9_.=-]{19,399}$ ]] || { echo 'STOP: invalid Gemini key format' >&2; exit 1; }
 printf 'BALAQY_GEMINI_API_KEY=%s\nBALAQY_GEMINI_FAQ_ENABLED=true\nBALAQY_GEMINI_FAQ_MODE=live\n' "$key" > "$tmp/gemini.env"
 unset key
