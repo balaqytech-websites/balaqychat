@@ -324,7 +324,7 @@ test('live Gemini receives only fixed public vocabulary, without the customer te
   const sent=[];
   const handler=createGeminiFaq({
     env:{STATE_DIRECTORY:home,BALAQY_GEMINI_FAQ_ENABLED:'true',BALAQY_GEMINI_FAQ_MODE:'live',
-      BALAQY_GEMINI_API_KEY:'fake-key-for-live-suite-test'},
+      BALAQY_GEMINI_API_KEY:'AQ.fake-auth-key.for-live-suite-test'},
     doFetch:async (url,opts)=>{
       sent.push(opts.body);return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:'{"pick":1}'}]}}]});
     }

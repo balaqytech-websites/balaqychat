@@ -42,7 +42,7 @@ function createGeminiFaq({ env = process.env, clock = Date.now, doFetch = fetch 
   const apiKey=String(env.BALAQY_GEMINI_API_KEY||'').trim();
   const testSender=String(env.BALAQY_GEMINI_FAQ_TEST_JID||'').trim();
   const live=env.BALAQY_GEMINI_FAQ_MODE==='live';
-  const ready=env.BALAQY_GEMINI_FAQ_ENABLED==='true' && /^[\w-]{20,150}$/u.test(apiKey)
+  const ready=env.BALAQY_GEMINI_FAQ_ENABLED==='true' && /^[A-Za-z0-9_][A-Za-z0-9_.=-]{19,399}$/u.test(apiKey)
     && (live || /^\d{6,20}@(s\.whatsapp\.net|lid)$/u.test(testSender));
   const state=jsonFile(join(env.STATE_DIRECTORY || join(__dirname,'data'),'wathik-gemini-faq-usage.json'),{day:'',count:0});
   const cache=new Map();
