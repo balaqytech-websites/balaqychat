@@ -69,7 +69,7 @@ const fs=require('fs');
     method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),
     headers:{'x-goog-api-key':key,'Content-Type':'application/json'},
     body:JSON.stringify({contents:[{parts:[{text:'Return the JSON object with pick equal to zero.'}]}],
-      generationConfig:{responseMimeType:'application/json',maxOutputTokens:32}}),
+      generationConfig:{responseMimeType:'application/json',responseSchema:{type:'OBJECT',properties:{pick:{type:'INTEGER'}},required:['pick']},maxOutputTokens:32}}),
   });
   if(!res.ok){console.error('STOP: Gemini preflight HTTP '+res.status);process.exitCode=1;return;}
   const data=await res.json();
