@@ -377,3 +377,20 @@ test('opt-in customer journey handles greeting, private quotes and documented de
   assert.equal((await deliver('كم اشتراك وثيق؟',99,{session_key:'other'})).body.status,'ignored');
   assert.equal((await store.get()).rules[1].answer,'OLD PRICE 700');
 });
+
+test('bounded Gemini request budget can be raised without resetting the usage counter',async t=>{
+  const {createGeminiFaq}=require('../gemini-faq.cjs');
+  const home=await dir(t), now=1796890000000, day=new Date(now).toISOString().slice(0,10);
+  const counter=join(home,'wathik-gemini-faq-usage.json');
+  const env={STATE_DIRECTORY:home,BALAQY_GEMINI_FAQ_ENABLED:'true',BALAQY_GEMINI_FAQ_MODE:'live',
+    BALAQY_GEMINI_API_KEY:'AQ.fake-auth-key.for-budget-suite'};
+  let requests=0;
+  const choose=async (limit)=>createGeminiFaq({env:{...env,BALAQY_GEMINI_FAQ_DAILY_LIMIT:limit},clock:()=>now,
+    doFetch:async ()=>{requests++;return new Response(null,{status:429});}
+  }).choose('احتاج اقفال الدفاتر',[{keyword:'إقفال السنة',question:'كيف أقفل السنة المالية؟',answer:'رد محفوظ'}],'967700000002@s.whatsapp.net',1);
+  await fs.writeFile(counter,JSON.stringify({day,count:34}));
+  await choose('36'); assert.equal(requests,0);
+  await choose('35'); assert.equal(requests,1);
+  assert.deepEqual(JSON.parse(await fs.readFile(counter,'utf8')),{day,count:35});
+  await choose('35'); assert.equal(requests,1);
+});

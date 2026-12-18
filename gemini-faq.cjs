@@ -6,7 +6,8 @@ const { normalize } = require('./faq-match.cjs');
 
 const model = 'gemini-3.5-flash-lite';
 const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent';
-const DAILY_LIMIT = 25;
+const DEFAULT_DAILY_LIMIT = 25;
+const MAX_DAILY_LIMIT = 35;
 // Only bounded, generic Arabic product questions from the approved test sender are eligible.
 const sensitive = /[\p{Nd}@]|https?:|www\.|(?:كلم[هة]\s*(?:ال)?مرور|بطاقت[ييه]|رمز\s*(?:ال)?تحقق|رقم\s*(?:ال)?(?:هاتف|جوال|حساب|فاتور[هة])|حسابي|اسمي|معرف|عنواني|\b(?:password|token|secret|otp|iban)\b)/iu;
 function safe(value, max) {
@@ -39,6 +40,9 @@ function publicTopics(value) {
 }
 
 function createGeminiFaq({ env = process.env, clock = Date.now, doFetch = fetch } = {}) {
+  const rawLimit=String(env.BALAQY_GEMINI_FAQ_DAILY_LIMIT || '');
+  const configuredLimit=/^[1-9][0-9]?$/u.test(rawLimit) ? Number(rawLimit) : 0;
+  const dailyLimit=configuredLimit>0 && configuredLimit<=MAX_DAILY_LIMIT ? configuredLimit : DEFAULT_DAILY_LIMIT;
   const apiKey=String(env.BALAQY_GEMINI_API_KEY||'').trim();
   const testSender=String(env.BALAQY_GEMINI_FAQ_TEST_JID||'').trim();
   const live=env.BALAQY_GEMINI_FAQ_MODE==='live';
@@ -69,7 +73,7 @@ function createGeminiFaq({ env = process.env, clock = Date.now, doFetch = fetch 
       const allowed=await state.mutate(old=>{
         if (typeof old.day!=='string'||!Number.isSafeInteger(old.count)||old.count<0) throw Error('storage');
         const count=old.day===day?old.count:0;
-        return count<DAILY_LIMIT?{day,count:count+1}:null;
+        return count<dailyLimit?{day,count:count+1}:null;
       });
       if (!allowed) return null;
       const response=await doFetch(endpoint,{
