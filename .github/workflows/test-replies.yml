@@ -2,7 +2,7 @@ name: Test saved replies
 on:
   pull_request:
   push:
-    branches: [feature/gemini-faq-shortlist]
+    branches: [feature/gemini-faq-shortlist, feature/wathik-customer-journey]
 permissions:
   contents: read
 jobs:

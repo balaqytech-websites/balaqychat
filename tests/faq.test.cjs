@@ -338,3 +338,42 @@ test('live Gemini receives only fixed public vocabulary, without the customer te
   assert.equal(await handler.choose('اقفال فاتورة 12439',candidates,'967700000002@s.whatsapp.net',1),null);
   assert.equal(sent.length,1);
 });
+
+test('opt-in customer journey handles greeting, private quotes and documented demo support without Gemini', async t=>{
+  const file = join(await dir(t),'faq.json');
+  const now=1796890000000;
+  const env={BALAQY_WEBHOOK_SECRET:secret,BALAQY_FAQ_FILE:file,BALAQY_WATHIK_JOURNEY:'true'};
+  const store=createStore(file,()=>now);
+  await store.set({revision:0,enabled:true,localOnly:true,rules:[
+    {...rules[0]},
+    {...rules[1],answer:'OLD PRICE 700',aliases:['الباقة السنوية القديمة']},
+    {keyword:'إضافة عملة',question:'كيف أغيّر سعر الصرف؟',answer:'رد سعر الصرف'},
+  ]});
+  const sent=[];
+  const faq=createFaq({config:cfg,env,clock:()=>now,store,geminiFetch:()=>assert.fail('No Gemini for direct matches'),
+    doFetch:async (_url,opts)=>{sent.push(JSON.parse(opts.body).text);return new Response(null,{status:202});}});
+  const deliver=(question,index,changes={})=>{
+    const raw=Buffer.from(JSON.stringify(makeEvent(now,{message_id:'journey-'+index,content:{conversation:question},...changes})));
+    return faq.webhook(raw,sign(raw,now));
+  };
+  const cases=[
+    ['السلام عليكم ورحمة الله وبركاته',/وثيق من بلاقي تك/],
+    ['السلام عليكم كم اشتراك وثيق؟',/كم فرع عندكم/],
+    ['أسعار وثيق',/عرضًا خاصًا/],
+    ['الباقة السنوية القديمة',/عرضًا خاصًا/],
+    ['كم سعر التجديد السنوي؟',/عرضًا خاصًا/],
+    ['أبغى ديمو',/وقت معيّن/],
+    ['أنا أجرب الديمو وكيف أسجل مصروف؟',/purchases-costs\/record-expense/],
+    ['كيف أغيّر سعر الصرف؟',/^رد سعر الصرف$/],
+    ['أبغى أكلم موظف',/يتابع معك هنا/],
+    ['بلاغ غامض غير موجود',/ما لقيت شرحًا مطابقًا/],
+  ];
+  for(const [i,[question,expected]] of cases.entries()){
+    assert.equal((await deliver(question,i)).body.status,'queued',question);
+    assert.match(sent.at(-1),expected,question);
+    assert.doesNotMatch(sent.at(-1),/OLD PRICE|700/);
+    assert.equal((await deliver(question,i)).body.status,'ignored',question);
+  }
+  assert.equal((await deliver('كم اشتراك وثيق؟',99,{session_key:'other'})).body.status,'ignored');
+  assert.equal((await store.get()).rules[1].answer,'OLD PRICE 700');
+});

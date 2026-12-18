@@ -5,6 +5,7 @@ const { dirname, join } = require('node:path');
 const { verifySignature, sendJson, readBody } = require('./receive.cjs');
 const { compile, normalize } = require('./faq-match.cjs');
 const { createGeminiFaq } = require('./gemini-faq.cjs');
+const { journeyRules, journeySelect } = require('./wathik-journey.cjs');
 const DB_LIMIT = 1024 * 1024;
 const FRESH_MS = 5 * 60 * 1000;
 const clean = value => value.normalize('NFKC').replace(/[\u0640\u064B-\u065F\u0670]/gu, '')
@@ -77,7 +78,7 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
   const gemini = createGeminiFaq({env,clock,doFetch:geminiFetch});
   const recent = new Map();
   const quietUntil = new Map();
-  let compiled, revision, inflight = 0;
+  let compiled, revision, journeyActive, inflight = 0;
   async function webhook(raw, headers) {
     const now = clock();
     if (secret.length < 16 || secret === config.apiKey) return { code: 404, body: { error: 'not_found' } };
@@ -100,13 +101,16 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
     if(!sessionKey||p.session_key!==sessionKey)return ignore;
     const doc = await store.get();
 
-    if (!compiled || doc.revision !== revision) {
-      compiled = compile(doc.rules, clean); revision = doc.revision;
+    const useJourney = env.BALAQY_WATHIK_JOURNEY === 'true' && doc.localOnly === true;
+    if (!compiled || doc.revision !== revision || journeyActive !== useJourney) {
+      compiled = compile(useJourney ? journeyRules(doc.rules) : doc.rules, clean);
+      revision = doc.revision;
+      journeyActive = useJourney;
     }
-    const selected = compiled(text, doc.localOnly === true);
+    const selected = useJourney ? journeySelect(text, value=>compiled(value,true)) : compiled(text, doc.localOnly === true);
     if ((doc.localOnly === true || selected.text) && (!doc.enabled || ms < Math.floor(doc.since / 1000) * 1000)) return ignore;
     if (!selected.text && (doc.localOnly === true || !assistant)) return ignore;
-    const chat = ['fallback','greeting'].includes(selected.kind) ? digest(selected.kind+':'+p.remote_jid) : null;
+    const chat = ['fallback','greeting','handoff'].includes(selected.kind) ? digest(selected.kind+':'+p.remote_jid) : null;
     if (chat) {
       for (const [k, until] of quietUntil) if (until <= now) quietUntil.delete(k);
       if (quietUntil.has(chat) || quietUntil.size >= 3000) return ignore;
