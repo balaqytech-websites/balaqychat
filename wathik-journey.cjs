@@ -1,6 +1,7 @@
 'use strict';
 
 const { normalize } = require('./faq-match.cjs');
+const tripHelp = require('./wathik-trip-help.json');
 
 const welcome = 'وعليكم السلام، حيّاك الله في وثيق من بلاقي تك 👋 وثيق يساعد مكاتب السفر والعمرة على ترتيب الفواتير والتحصيل ومعرفة ربح الخدمات. حاب تعرف كيف يشتغل أو تشوف عرضًا توضيحيًا؟';
 const hello = welcome.replace('وعليكم السلام، ', '');
@@ -28,6 +29,18 @@ function journeyRules(rules) {
     return r;
   });
   if(!keys.has(normalize(expense.keyword)) && !keys.has(normalize('سند صرف'))) safe.push(expense);
+  // Keep panel text authoritative, even when a bundled guide adds new wording.
+  const phrases = new Set(safe.flatMap(r=>[r.keyword,r.question,...(r.aliases||[])].map(normalize)));
+  for (const rule of tripHelp) {
+    const key = normalize(rule.keyword), question = normalize(rule.question);
+    const existing = safe.findIndex(r=>normalize(r.keyword)===key || normalize(r.question)===question);
+    if (existing<0 && (phrases.has(key) || phrases.has(question))) continue;
+    const extra = (existing<0 ? rule.aliases : [rule.keyword,rule.question,...rule.aliases])
+      .filter(alias=>!phrases.has(normalize(alias)));
+    if (existing<0) safe.push({...rule,aliases:extra});
+    else safe[existing] = {...safe[existing],aliases:[...(safe[existing].aliases||[]),...extra]};
+    for (const phrase of [rule.keyword,rule.question,...extra]) phrases.add(normalize(phrase));
+  }
   return safe;
 }
 
