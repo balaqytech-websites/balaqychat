@@ -394,3 +394,46 @@ test('bounded Gemini request budget can be raised without resetting the usage co
   assert.deepEqual(JSON.parse(await fs.readFile(counter,'utf8')),{day,count:35});
   await choose('35'); assert.equal(requests,1);
 });
+
+
+test('sales follow-ups keep each chat context separate and consume a website demo plus quote only once', async t=>{
+  const file=join(await dir(t),'faq.json');
+  let now=1796890000000, sequence=0, status=202;
+  const store=createStore(file,()=>now);
+  await store.set({revision:0,enabled:true,localOnly:true,rules:[...rules,
+    {keyword:'إضافة عملة',question:'كيف أغير سعر الصرف؟',answer:'رد الصرف'}]});
+  const outbound=[];
+  const faq=createFaq({config:cfg,store,clock:()=>now,env:{BALAQY_WEBHOOK_SECRET:secret,BALAQY_WATHIK_JOURNEY:'true'},
+    doFetch:async (_url,opts)=>{outbound.push(JSON.parse(opts.body).text);return new Response(null,{status});}});
+  const send=async (question,jid='967700000001@s.whatsapp.net')=>{
+    const raw=Buffer.from(JSON.stringify(makeEvent(now,{remote_jid:jid,message_id:'sales-'+(++sequence),content:{conversation:question}})));
+    return faq.webhook(raw,sign(raw,now));
+  };
+  const expect=async (q,p,jid)=>{
+    assert.equal((await send(q,jid)).body.status,'queued',q);
+    assert.match(outbound.at(-1),p,q);
+  };
+  await expect('ايش هو وثيق؟',/نظام لمكاتب/);
+  await expect('كم سعر الاشتراك حق وكالات السفر',/كم فرع/);
+  await expect('فرع ومستخدم واحد',/وصلتني أعداد الفروع والمستخدمين/);
+  await expect('بكم الاشتراك في وثيق',/كم فرع/);
+  await expect('فرعين',/كم شخص/);
+  const another='967700000002@s.whatsapp.net';
+  await expect('فرع ومستخدم واحد',/ما لقيت شرحًا مطابقًا/,another);
+  await expect('كيف أتتبع الطرد؟',/manage-trip-parcels/);
+  await expect('كيف أغير سعر الصرف؟',/^رد الصرف$/);
+  await expect('٣',/وصلتني أعداد الفروع والمستخدمين/);
+  const form='السلام عليكم، أرغب في طلب عرض توضيحي لنظام وثيق وعرض سعر مناسب.\nاسم المكتب: مثال خاص\nنشاط المكتب: سفر وسياحة\nالاسم: اسم تجريبي';
+  await expect(form,/بخصوص العرض التوضيحي وعرض السعر/);
+  assert.doesNotMatch(outbound.at(-1),/مثال خاص|اسم تجريبي/);
+  await expect('فرع ومستخدم واحد',/الوقت المناسب/);
+  await expect('بكرة الساعة ٤ العصر',/الوقت المقترح/);
+  status=503;
+  assert.equal((await send('كم سعره')).code,503);
+  status=202;
+  await expect('فرع ومستخدم واحد',/ما لقيت شرحًا مطابقًا/);
+  await expect('كم السعر الآن',/كم فرع/);
+  now+=31*60*1000;
+  await expect('فرع ومستخدم واحد',/ما لقيت شرحًا مطابقًا/);
+  assert.equal((await store.get()).revision,1);
+});

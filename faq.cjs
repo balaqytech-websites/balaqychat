@@ -8,6 +8,8 @@ const { createGeminiFaq } = require('./gemini-faq.cjs');
 const { journeyRules, journeySelect } = require('./wathik-journey.cjs');
 const DB_LIMIT = 1024 * 1024;
 const FRESH_MS = 5 * 60 * 1000;
+const SALES_TTL_MS = 30 * 60 * 1000;
+const SALES_MAX = 1000;
 const clean = value => value.normalize('NFKC').replace(/[\u0640\u064B-\u065F\u0670]/gu, '')
   .replace(/[أإآٱ]/gu, 'ا').trim().replace(/\s+/gu, ' ').toLowerCase();
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -78,6 +80,8 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
   const gemini = createGeminiFaq({env,clock,doFetch:geminiFetch});
   const recent = new Map();
   const quietUntil = new Map();
+  // Only counts and a time-supplied flag; no inbound message or contact details.
+  const sales = new Map();
   let compiled, revision, journeyActive, inflight = 0;
   async function webhook(raw, headers) {
     const now = clock();
@@ -107,7 +111,10 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
       revision = doc.revision;
       journeyActive = useJourney;
     }
-    const selected = useJourney ? journeySelect(text, value=>compiled(value,true)) : compiled(text, doc.localOnly === true);
+    const salesKey = useJourney ? digest(JSON.stringify([sessionKey,p.remote_jid])) : null;
+    const previousSale = salesKey ? sales.get(salesKey) : undefined;
+    const state = previousSale?.expires > now ? previousSale.state : null;
+    const selected = useJourney ? journeySelect(text, value=>compiled(value,true), state) : compiled(text, doc.localOnly === true);
     if ((doc.localOnly === true || selected.text) && (!doc.enabled || ms < Math.floor(doc.since / 1000) * 1000)) return ignore;
     if (!selected.text && (doc.localOnly === true || !assistant)) return ignore;
     const chat = ['fallback','greeting','handoff'].includes(selected.kind) ? digest(selected.kind+':'+p.remote_jid) : null;
@@ -136,7 +143,16 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
           idempotency_key: id, text: reply }),
       });
       await result.body?.cancel().catch(() => {});
-      if (result.status === 202) return { code: 200, body: { status: 'queued' } };
+      if (result.status === 202) {
+        if(salesKey && Object.hasOwn(selected,'salesState') && previousSale === sales.get(salesKey)) {
+          sales.delete(salesKey);
+          if(selected.salesState){
+            if(sales.size>=SALES_MAX) sales.delete(sales.keys().next().value);
+            sales.set(salesKey,{state:selected.salesState,expires:now+SALES_TTL_MS});
+          }
+        }
+        return { code: 200, body: { status: 'queued' } };
+      }
       recent.delete(id);
       if (chat) quietUntil.delete(chat);
       return { code: 503, body: { error: 'reply_unavailable' } };
