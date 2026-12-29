@@ -72,7 +72,7 @@ function createStore(file, clock = Date.now) {
   return { get, set };
 }
 
-function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetch, store, assistant, geminiFetch, v2Agent, currentSession = async () => config.sessionKey } = {}) {
+function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetch, store, assistant, geminiFetch, v2Agent, v3Agent, v3Corpus, currentSession = async () => config.sessionKey } = {}) {
   const file = env.BALAQY_FAQ_FILE || join(env.STATE_DIRECTORY || join(__dirname, 'data'), 'faq.json');
   store ||= createStore(file, clock);
   const secret = String(env.BALAQY_WEBHOOK_SECRET || '').trim();
@@ -85,18 +85,26 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
   const sales = new Map();
   let compiled, revision, journeyActive, inflight = 0;
   const v2Requested = env.BALAQY_WATHIK_AGENT_V2_ENABLED === 'true';
-  const pilotJid = env.BALAQY_WATHIK_AGENT_V2_TEST_JID;
+  const v3Requested = env.BALAQY_WATHIK_AGENT_V3_ENABLED === 'true';
+  const conflict = v2Requested && v3Requested;
+  const version = v3Requested ? 3 : 2;
+  const pilotJid = v3Requested ? env.BALAQY_WATHIK_AGENT_V3_TEST_JID : env.BALAQY_WATHIK_AGENT_V2_TEST_JID;
   const pilotRestricted = pilotJid !== undefined && pilotJid !== '';
   const validJid = value => typeof value === 'string' && value.trim()===value && /^\d{6,20}@(s\.whatsapp\.net|lid)$/.test(value);
   const invalidPilot = pilotRestricted && !validJid(pilotJid);
-  const v2Enabled = v2Requested && !invalidPilot;
-  const useV2For = jid => v2Enabled && (!pilotRestricted || jid === pilotJid);
+  const agentEnabled = (v2Requested || v3Requested) && !invalidPilot && !conflict;
+  const useAgentFor = jid => agentEnabled && (!pilotRestricted || jid === pilotJid);
   const conversations = createConversation({clock});
-  const agent = () => v2Agent ||= require('./agent-v2/agent.cjs').createV2Agent({env,clock,modelFetch:geminiFetch});
+  const agent = () => version===3 ? (v3Agent ||= require('./agent-v3/agent.cjs').createV3Agent({env,clock,modelFetch:geminiFetch,core:require('./agent-v3/core.json')})) : (v2Agent ||= require('./agent-v2/agent.cjs').createV2Agent({env,clock,modelFetch:geminiFetch}));
+  const sourcePolicy = async () => {
+    const policy = await assistant?.getSourcePolicy?.();
+    if (!policy) throw Error('source_policy_unavailable');
+    return policy;
+  };
   const eligible = (doc,ms) => doc.localOnly === true && doc.enabled && ms >= Math.floor(doc.since / 1000) * 1000;
   const busy = {code:503,body:{error:'busy'}};
   const unavailable = {code:503,body:{error:'reply_unavailable'}};
-  async function v2Webhook({doc,sessionKey,p,text,ms,now}) {
+  async function agentWebhook({doc,sessionKey,p,text,ms,now}) {
     if (!eligible(doc,ms)) return ignore;
     const key = conversationKey(sessionKey,p.remote_jid);
     const id = 'balaqyfaq-' + digest(JSON.stringify([sessionKey,p.remote_jid,p.message_id]));
@@ -119,9 +127,14 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
         if (!eligible(latest,ms) || latest.revision!==doc.revision) {
           recent.delete(id); return ignore;
         }
-        const state = conversations.snapshot(key,latest.revision);
         if (!conversations.canSend(key,receipt.generation)) return ignore;
-        const sources = await assistant?.getApprovedSources?.() ?? [];
+        let policy, sources, memoryRevision=latest.revision;
+        if(version===3) {
+          policy=await sourcePolicy();
+          sources=require('./agent-v3/sources.cjs').mergeSources(policy.sources,v3Corpus);
+          memoryRevision=`${latest.revision}:${policy.revision}`;
+        } else sources=await assistant?.getApprovedSources?.() ?? [];
+        const state=conversations.snapshot(key,memoryRevision);
         if (!conversations.canSend(key,receipt.generation)) return ignore;
         const outcome = await agent().answer({
           text:safeText(text),history:state.history,rules:latest.rules,sources,requestId:id
@@ -132,6 +145,7 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
           recent.delete(id);return unavailable;
         }
         const current = await store.get();
+        if (version===3 && (await sourcePolicy()).revision!==policy.revision) { recent.delete(id); return ignore; }
         if (await currentSession()!==sessionKey || !eligible(current,ms) ||
           current.revision!==latest.revision || ms < clock()-FRESH_MS) {
           recent.delete(id);return ignore;
@@ -147,7 +161,7 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
         // Temporary/unsupported referrals are replies, not a human takeover.
         // Preserve the previous grounded context; do not record fallback output as fact.
         if (outcome.kind !== 'handoff' || outcome.reason === 'human_requested') {
-          conversations.committed(key,latest.revision,text,outcome.text,outcome.kind,receipt.generation);
+          conversations.committed(key,memoryRevision,text,outcome.text,outcome.kind,receipt.generation);
         }
         return {code:200,body:{status:'queued'}};
       });
@@ -180,7 +194,7 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
     try{sessionKey=await currentSession();}catch{return {code:503,body:{error:'session_unavailable'}};}
     if(!sessionKey||p.session_key!==sessionKey)return ignore;
     const doc = await store.get();
-    if (useV2For(p.remote_jid) && doc.localOnly === true) return v2Webhook({doc,sessionKey,p,text,ms,now});
+    if (useAgentFor(p.remote_jid) && doc.localOnly === true) return agentWebhook({doc,sessionKey,p,text,ms,now});
 
     const useJourney = env.BALAQY_WATHIK_JOURNEY === 'true' && doc.localOnly === true;
     if (!compiled || doc.revision !== revision || journeyActive !== useJourney) {
@@ -244,7 +258,7 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
     try { return agent().status(); } catch { return {ready:false}; }
   }
   function handle(req, res) {
-    if (['/api/faq/agent-v2/reset','/api/faq/agent-v2/pause'].includes(req.url) && v2Enabled) {
+    if ([`/api/faq/agent-v${version}/reset`,`/api/faq/agent-v${version}/pause`].includes(req.url) && agentEnabled) {
       if (req.method !== 'POST') {sendJson(res,405,{error:'method_not_allowed'});return true;}
       if (!req.balaqyOrigin || req.headers.origin!==req.balaqyOrigin ||
           !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||'')) {
@@ -256,7 +270,7 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
           if (!validJid(input?.remoteJid)) {
             sendJson(res,400,{error:'invalid'});return;
           }
-          if (!useV2For(input.remoteJid)) {sendJson(res,409,{error:'pilot_restricted'});return;}
+          if (!useAgentFor(input.remoteJid)) {sendJson(res,409,{error:'pilot_restricted'});return;}
           const session=await currentSession();
           if (!session) {sendJson(res,503,{error:'session_unavailable'});return;}
           const key=conversationKey(session,input.remoteJid);
@@ -275,7 +289,7 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
     }
     if (req.url !== '/api/faq') return false;
     if (req.method === 'GET') {
-      store.get().then(doc => sendJson(res, 200, { ...doc, ready, ...(v2Requested && doc.localOnly === true ? {agentV2:{...(v2Enabled ? safeAgentStatus() : {ready:false,configurationError:'invalid_test_jid'}),enabled:v2Enabled,pilotRestricted,conversation:conversations.status()}} : {}), ...(gemini.ready && doc.enabled && doc.localOnly === true ? {geminiReady:true} : {}) }), () => sendJson(res, 500, { error: 'storage' }));
+      store.get().then(doc => sendJson(res, 200, { ...doc, ready, ...((v2Requested || v3Requested) && doc.localOnly === true ? {['agentV'+version]:{...(agentEnabled ? safeAgentStatus() : {ready:false,configurationError:conflict?'conflicting_switches':'invalid_test_jid'}),enabled:agentEnabled,pilotRestricted,conversation:conversations.status()}} : {}), ...(gemini.ready && doc.enabled && doc.localOnly === true ? {geminiReady:true} : {}) }), () => sendJson(res, 500, { error: 'storage' }));
     } else if (req.method === 'PUT') {
       if (req.headers.origin !== req.balaqyOrigin || !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
         sendJson(res, 403, { error: 'forbidden' }); return true;

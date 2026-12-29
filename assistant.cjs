@@ -247,6 +247,15 @@ function createAssistant({env = process.env, clock = Date.now, doFetch = fetch} 
     try { return check(await cfg.get()).sources.filter(s=>s.approved); }
     catch { return []; }
   }
-  return {respond,handle,getApprovedSources};
+  // V3 needs explicit opt-outs as well as approved rows, so a panel override
+  // never accidentally reintroduces an unapproved bundled article.
+  async function getSourcePolicy() {
+    try {
+      const doc = await cfg.get();
+      if (!Number.isSafeInteger(doc.revision) || doc.revision < 0) return null;
+      return { revision:doc.revision, sources:check(doc).sources };
+    } catch { return null; }
+  }
+  return {respond,handle,getApprovedSources,getSourcePolicy};
 }
 module.exports = {createAssistant,passages,redact,supportUrl,jsonFile};

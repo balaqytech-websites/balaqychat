@@ -8,6 +8,16 @@ const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const MAX_BODY_BYTES = 32 * 1024;
 const MAX_INPUT_BYTES = 16 * 1024;
 const MAX_OUTPUT_TOKENS = 400;
+// Public standard-tier price at the documented model rate; not a billing receipt.
+const USD_PER_MILLION = {'gemini-3.5-flash-lite':{input:0.30,output:2.50}};
+const safeCount = n => Number.isSafeInteger(n) && n>=0 && n<=1000000000;
+function reportedUsage(data){
+  const u=data?.usageMetadata;
+  if(!u||!safeCount(u.promptTokenCount)||!safeCount(u.candidatesTokenCount??0)||!safeCount(u.thoughtsTokenCount??0))return null;
+  if(u.candidatesTokenCount===undefined&&u.thoughtsTokenCount===undefined&&!safeCount(u.totalTokenCount))return null;
+  const output=Math.max((u.candidatesTokenCount??0)+(u.thoughtsTokenCount??0),safeCount(u.totalTokenCount)?u.totalTokenCount-u.promptTokenCount:0);
+  return safeCount(output)?{input:u.promptTokenCount,output}:null;
+}
 const RESPONSE_SCHEMA = {
   type:'OBJECT', properties:{
     kind:{type:'STRING',enum:['answer','clarify','handoff']},
@@ -107,6 +117,8 @@ function createHarness({env=process.env,clock=Date.now,doFetch=fetch}={}) {
   const ready=Promise.resolve().then(()=>db.get()).then(v=>{validateCounter(v);usage=v;},()=>{usageError=true;}).catch(()=>{usageError=true;}).finally(()=>{usageLoaded=true;});
   function validateCounter(v) {
     if(!v||typeof v.day!=='string'||!Number.isSafeInteger(v.count)||v.count<0||!Number.isSafeInteger(v.inputBytes)||v.inputBytes<0) throw Error('storage');
+    for(const k of ['inputTokens','outputTokens','measuredAttempts'])if(v[k]!==undefined&&!safeCount(v[k]))throw Error('storage');
+    if((v.measuredAttempts??0)>v.count)throw Error('storage');
   }
   function record({kind,reason,sourceIds,latencyMs}={}) {
     const outcome=KINDS.has(kind)?kind:'unknown';
@@ -118,7 +130,12 @@ function createHarness({env=process.env,clock=Date.now,doFetch=fetch}={}) {
   }
   function status() {
     const today=usage.day===day();
+    const inputTokensToday=today?(usage.inputTokens??0):0,outputTokensToday=today?(usage.outputTokens??0):0;
+    const measuredAttemptsToday=today?(usage.measuredAttempts??0):0,unmeasuredAttemptsToday=today?Math.max(0,usage.count-measuredAttemptsToday):0;
+    const rate=USD_PER_MILLION[model];
     return {configured,model:configured?model:null,dailyLimit,usedToday:today?usage.count:0,
+      inputTokensToday,outputTokensToday,measuredAttemptsToday,unmeasuredAttemptsToday,
+      estimatedGenerationUsd:rate?(inputTokensToday*rate.input+outputTokensToday*rate.output)/1000000:null,
       dailyInputBytesLimit:dailyBudget,inputBytesToday:today?usage.inputBytes:0,concurrency,active,
       circuitOpen:openUntil>clock(),usageError,usageLoaded,counters:{...counters},recentReasons:recentReasons.map(x=>({...x}))};
   }
@@ -138,6 +155,7 @@ function createHarness({env=process.env,clock=Date.now,doFetch=fetch}={}) {
     const bytes=Buffer.byteLength(body);
     if(bytes>MAX_INPUT_BYTES)return fail('invalid_request');
     active++;
+    let reservedDay;
     try {
       await ready;
       if(usageError){active--;return fail('storage');}
@@ -147,10 +165,10 @@ function createHarness({env=process.env,clock=Date.now,doFetch=fetch}={}) {
         const count=old.day===nowDay?old.count:0;
         const inputBytes=old.day===nowDay?old.inputBytes:0;
         if(count>=dailyLimit||inputBytes+bytes>dailyBudget) {usage=old;return null;}
-        return {day:nowDay,count:count+1,inputBytes:inputBytes+bytes};
+        return {...(old.day===nowDay?old:{}),day:nowDay,count:count+1,inputBytes:inputBytes+bytes};
       });
       if(!reserved){active--;return fail('budget_exhausted');}
-      usage=reserved;
+      usage=reserved; reservedDay=reserved.day;
     } catch {usageError=true;active--;return fail('storage');}
     try {
       const controller=new AbortController();
@@ -165,6 +183,18 @@ function createHarness({env=process.env,clock=Date.now,doFetch=fetch}={}) {
             if(!response.ok){response.body?.cancel().catch(()=>{});throw Error(response.status===429?'provider_rate_limit':'provider_error');}
             let data;
             try{data=await limitedJson(response);}catch{throw Error('invalid_output');}
+            const stats=reportedUsage(data);
+            if(stats) {
+              try {
+                const next=await db.mutate(old=>{
+                  validateCounter(old);
+                  if(old.day!==reservedDay)return null;
+                  const value={...old,inputTokens:(old.inputTokens??0)+stats.input,outputTokens:(old.outputTokens??0)+stats.output,measuredAttempts:(old.measuredAttempts??0)+1};
+                  validateCounter(value);return value;
+                });
+                if(next)usage=next;
+              } catch { usageError=true; }
+            }
             return parseOutput(data);
           })(),
           new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('timeout'));},timeoutMs);})
