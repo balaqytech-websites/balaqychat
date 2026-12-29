@@ -6,6 +6,7 @@ const { verifySignature, sendJson, readBody } = require('./receive.cjs');
 const { compile, normalize } = require('./faq-match.cjs');
 const { createGeminiFaq } = require('./gemini-faq.cjs');
 const { journeyRules, journeySelect } = require('./wathik-journey.cjs');
+const { createConversation, conversationKey, safeText } = require('./agent-v2/conversation.cjs');
 const DB_LIMIT = 1024 * 1024;
 const FRESH_MS = 5 * 60 * 1000;
 const SALES_TTL_MS = 30 * 60 * 1000;
@@ -71,7 +72,7 @@ function createStore(file, clock = Date.now) {
   return { get, set };
 }
 
-function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetch, store, assistant, geminiFetch, currentSession = async () => config.sessionKey } = {}) {
+function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetch, store, assistant, geminiFetch, v2Agent, currentSession = async () => config.sessionKey } = {}) {
   const file = env.BALAQY_FAQ_FILE || join(env.STATE_DIRECTORY || join(__dirname, 'data'), 'faq.json');
   store ||= createStore(file, clock);
   const secret = String(env.BALAQY_WEBHOOK_SECRET || '').trim();
@@ -83,6 +84,81 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
   // Only counts and a time-supplied flag; no inbound message or contact details.
   const sales = new Map();
   let compiled, revision, journeyActive, inflight = 0;
+  const v2Requested = env.BALAQY_WATHIK_AGENT_V2_ENABLED === 'true';
+  const pilotJid = env.BALAQY_WATHIK_AGENT_V2_TEST_JID;
+  const pilotRestricted = pilotJid !== undefined && pilotJid !== '';
+  const validJid = value => typeof value === 'string' && value.trim()===value && /^\d{6,20}@(s\.whatsapp\.net|lid)$/.test(value);
+  const invalidPilot = pilotRestricted && !validJid(pilotJid);
+  const v2Enabled = v2Requested && !invalidPilot;
+  const useV2For = jid => v2Enabled && (!pilotRestricted || jid === pilotJid);
+  const conversations = createConversation({clock});
+  const agent = () => v2Agent ||= require('./agent-v2/agent.cjs').createV2Agent({env,clock,modelFetch:geminiFetch});
+  const eligible = (doc,ms) => doc.localOnly === true && doc.enabled && ms >= Math.floor(doc.since / 1000) * 1000;
+  const busy = {code:503,body:{error:'busy'}};
+  const unavailable = {code:503,body:{error:'reply_unavailable'}};
+  async function v2Webhook({doc,sessionKey,p,text,ms,now}) {
+    if (!eligible(doc,ms)) return ignore;
+    const key = conversationKey(sessionKey,p.remote_jid);
+    const id = 'balaqyfaq-' + digest(JSON.stringify([sessionKey,p.remote_jid,p.message_id]));
+    for (const [k,until] of recent) if (until<=now) recent.delete(k);
+    if (recent.has(id)) return ignore;
+    if (inflight>=12 || recent.size>=5000) return busy;
+    if (!conversations.reserve(key,doc.revision)) return busy;
+    const receipt = conversations.snapshot(key,doc.revision);
+    if (receipt.paused) {recent.set(id,now+FRESH_MS+30000);return ignore;}
+    recent.set(id,now+FRESH_MS+30000);
+    inflight++;
+    let queued;
+    try {
+      queued = conversations.run(key,async () => {
+        const started = clock();
+        if (ms < started-FRESH_MS || await currentSession() !== sessionKey) {
+          recent.delete(id); return ignore;
+        }
+        const latest = await store.get();
+        if (!eligible(latest,ms) || latest.revision!==doc.revision) {
+          recent.delete(id); return ignore;
+        }
+        const state = conversations.snapshot(key,latest.revision);
+        if (!conversations.canSend(key,receipt.generation)) return ignore;
+        const sources = await assistant?.getApprovedSources?.() ?? [];
+        if (!conversations.canSend(key,receipt.generation)) return ignore;
+        const outcome = await agent().answer({
+          text:safeText(text),history:state.history,rules:latest.rules,sources,requestId:id
+        });
+        if (!conversations.canSend(key,receipt.generation)) return ignore;
+        if (!outcome || !['answer','clarify','handoff'].includes(outcome.kind) ||
+          typeof outcome.text!=='string' || !outcome.text.trim() || outcome.text.length>1800) {
+          recent.delete(id);return unavailable;
+        }
+        const current = await store.get();
+        if (await currentSession()!==sessionKey || !eligible(current,ms) ||
+          current.revision!==latest.revision || ms < clock()-FRESH_MS) {
+          recent.delete(id);return ignore;
+        }
+        if (!conversations.canSend(key,receipt.generation)) return ignore;
+        const result=await doFetch(config.base + '/api/v1/messages/text',{
+          method:'POST',redirect:'error',signal:AbortSignal.timeout(3500),
+          headers:{'x-api-key':config.apiKey,'Content-Type':'application/json'},
+          body:JSON.stringify({session_key:sessionKey,recipient_jid:p.remote_jid,idempotency_key:id,text:outcome.text}),
+        });
+        await result.body?.cancel().catch(()=>{});
+        if (result.status !== 202) {recent.delete(id);return unavailable;}
+        // Temporary/unsupported referrals are replies, not a human takeover.
+        // Preserve the previous grounded context; do not record fallback output as fact.
+        if (outcome.kind !== 'handoff' || outcome.reason === 'human_requested') {
+          conversations.committed(key,latest.revision,text,outcome.text,outcome.kind,receipt.generation);
+        }
+        return {code:200,body:{status:'queued'}};
+      });
+      if (!queued) {recent.delete(id);return busy;}
+      return await queued;
+    } catch {
+      if (!conversations.canSend(key,receipt.generation)) return ignore;
+      recent.delete(id);return unavailable;
+    } finally {inflight--;}
+  }
+
   async function webhook(raw, headers) {
     const now = clock();
     if (secret.length < 16 || secret === config.apiKey) return { code: 404, body: { error: 'not_found' } };
@@ -104,6 +180,7 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
     try{sessionKey=await currentSession();}catch{return {code:503,body:{error:'session_unavailable'}};}
     if(!sessionKey||p.session_key!==sessionKey)return ignore;
     const doc = await store.get();
+    if (useV2For(p.remote_jid) && doc.localOnly === true) return v2Webhook({doc,sessionKey,p,text,ms,now});
 
     const useJourney = env.BALAQY_WATHIK_JOURNEY === 'true' && doc.localOnly === true;
     if (!compiled || doc.revision !== revision || journeyActive !== useJourney) {
@@ -163,10 +240,42 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
     } finally { inflight--; }
   }
 
+  function safeAgentStatus() {
+    try { return agent().status(); } catch { return {ready:false}; }
+  }
   function handle(req, res) {
+    if (['/api/faq/agent-v2/reset','/api/faq/agent-v2/pause'].includes(req.url) && v2Enabled) {
+      if (req.method !== 'POST') {sendJson(res,405,{error:'method_not_allowed'});return true;}
+      if (!req.balaqyOrigin || req.headers.origin!==req.balaqyOrigin ||
+          !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||'')) {
+        sendJson(res,403,{error:'forbidden'});return true;
+      }
+      readBody(req,res,1024,async raw=>{
+        try {
+          const input=JSON.parse(raw);
+          if (!validJid(input?.remoteJid)) {
+            sendJson(res,400,{error:'invalid'});return;
+          }
+          if (!useV2For(input.remoteJid)) {sendJson(res,409,{error:'pilot_restricted'});return;}
+          const session=await currentSession();
+          if (!session) {sendJson(res,503,{error:'session_unavailable'});return;}
+          const key=conversationKey(session,input.remoteJid);
+          // Synchronous state mutation invalidates generations of pending inferences.
+          // An upstream message already accepted before this operation cannot be recalled.
+          if (req.url.endsWith('/pause')) {
+            if (!conversations.pause(key,null)) {sendJson(res,503,{error:'busy'});return;}
+            sendJson(res,200,{status:'paused'});
+          } else {
+            conversations.reset(key);
+            sendJson(res,200,{status:'reset'});
+          }
+        } catch {sendJson(res,400,{error:'invalid'});}
+      });
+      return true;
+    }
     if (req.url !== '/api/faq') return false;
     if (req.method === 'GET') {
-      store.get().then(doc => sendJson(res, 200, { ...doc, ready, ...(gemini.ready && doc.enabled && doc.localOnly === true ? {geminiReady:true} : {}) }), () => sendJson(res, 500, { error: 'storage' }));
+      store.get().then(doc => sendJson(res, 200, { ...doc, ready, ...(v2Requested && doc.localOnly === true ? {agentV2:{...(v2Enabled ? safeAgentStatus() : {ready:false,configurationError:'invalid_test_jid'}),enabled:v2Enabled,pilotRestricted,conversation:conversations.status()}} : {}), ...(gemini.ready && doc.enabled && doc.localOnly === true ? {geminiReady:true} : {}) }), () => sendJson(res, 500, { error: 'storage' }));
     } else if (req.method === 'PUT') {
       if (req.headers.origin !== req.balaqyOrigin || !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
         sendJson(res, 403, { error: 'forbidden' }); return true;
