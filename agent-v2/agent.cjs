@@ -3,7 +3,7 @@
 // Only this agent decides what text may reach the sender. The harness and model
 // are not authorities on factual claims; citations must resolve to this turn's
 // approved evidence. Neither this module nor its dependencies sends messages.
-const { redact } = require('../assistant.cjs');
+const { redact, supportUrl } = require('../assistant.cjs');
 const { normalize } = require('../faq-match.cjs');
 const { createHash } = require('node:crypto');
 const CLARIFY = 'حياك الله! ممكن توضح لي أكثر إيش تحتاج في وثيق؟';
@@ -37,28 +37,35 @@ const omittedPrivate = text => /\[private information omitted\]/iu.test(text);
 // Directly select a public staff contact from a specifically approved support
 // FAQ; do not treat every number in the knowledge base as the support number.
 // The same keyword-derived ID is used by the knowledge module.
+function contactNumbers(answer) {
+  const normalized=clean(answer),numbers=new Set();
+  for (const url of urls(normalized)) {
+    const match=url.replace(/[.,؛؟!]$/u,'').match(/^https:\/\/wa\.me\/([1-9]\d{7,14})\/?$/u);
+    if(match)numbers.add(match[1]);
+  }
+  for(const match of normalized.matchAll(/(?:^|[\s:(])\+([1-9]\d{7,14})(?=$|[\s،.;؟!،)])/gu))numbers.add(match[1]);
+  return numbers;
+}
+const staffContact = text => /(?:التواصل|تواصل|تتواصل|اتصل|راسل|اتصال)\s*(?:مع|ب|الى)?\s*(?:احد\s*)?(?:موظف(?:ين)?|الموظف(?:ين)?|الدعم(?: الفني)?|فريق\s+وثيق|فريق\s+الدعم|مندوب|خدمه العملاء)/iu.test(clean(text));
+const faqId = r => 'faq-'+createHash('sha256').update(normalize(r.keyword.trim().slice(0,120))).digest('hex').slice(0,24);
 function approvedHandoff(rules) {
   const contacts = new Map();
   for (const r of (Array.isArray(rules)?rules:[]).slice(0,150)) {
     if (!r || r.enabled===false || r.approved===false || typeof r.keyword!=='string' || typeof r.answer!=='string' || !r.keyword.trim()) continue;
     const title=clean(r.keyword+' '+(r.question||''));
     const answer=clean(r.answer);
-    // A support-contact question, not a question about adding users to the system.
-    if (!/(?:التواصل|تواصل|اتواصل|اتصال|اتصل|الحديث|تحدث|تكلم|اكلم|كلم|رقم|واتساب|whatsapp|contact|talk to)\s*(?:(?:مع|ب|الى|هاتف|واتساب|فريق|خدمه)\s*){0,3}(?:الموظف|موظف|الدعم(?: الفني)?|المبيعات|مندوب|خدمه العملاء|support|human|live agent)/iu.test(title)) continue;
+    // Explicit support-contact metadata OR the specific support FAQ title and
+    // an affirmative instruction to contact staff. A safety reminder not to
+    // send credentials is not a request for credentials.
+    const explicitTitle=/(?:التواصل|تواصل|اتواصل|اتصال|اتصل|الحديث|تحدث|تكلم|اكلم|كلم|رقم|واتساب|whatsapp|contact|talk to)\s*(?:(?:مع|ب|الى|هاتف|واتساب|فريق|خدمه)\s*){0,3}(?:الموظف|موظف|الدعم(?: الفني)?|المبيعات|مندوب|خدمه العملاء|support|human|live agent)/iu.test(title);
+    const supportTitle=/^(?:دعم وثيق|الدعم(?: الفني)?|خدمه العملاء|مساعده وثيق|support)$/u.test(clean(r.keyword));
+    if(!explicitTitle&&!(supportTitle&&staffContact(answer)))continue;
     if (!/(?:التواصل|تواصل|اتصل|اتصال|راسل|مراسل|واتساب|whatsapp|contact|call)/iu.test(answer) || /(?:التواصل|تواصل|اتصل|اتصال|راسل)\s*(?:مع|ب)?\s*(?:العميل|عميلك|الزبون|زبونك)/iu.test(answer)) continue;
-    const candidates=new Set();
-    // Only a literal, canonical WhatsApp contact URL or explicit international
-    // phone number. Never forward arbitrary links, tracking parameters or other
-    // text from an answer, even when the rule is approved.
-    for (const url of urls(answer)) {
-      const match=url.replace(/[.,؛؟!]$/u,'').match(/^https:\/\/wa\.me\/([1-9]\d{7,14})\/?$/u);
-      if (match) candidates.add(match[1]);
-    }
-    for (const match of answer.matchAll(/(?:^|[\s:(])\+([1-9]\d{7,14})(?=$|[\s،.;؟!،)])/gu)) candidates.add(match[1]);
-    if (candidates.size>1) return null;
-    if (candidates.size!==1) continue;
+    const candidates=contactNumbers(answer);
+    if(candidates.size>1)return null;
+    if(candidates.size!==1)continue;
     const number=[...candidates][0];
-    const id='faq-'+createHash('sha256').update(normalize(r.keyword.trim().slice(0,120))).digest('hex').slice(0,24);
+    const id=faqId(r);
     const prior=contacts.get(number)||[];
     contacts.set(number,[...new Set([...prior,id])]);
   }
@@ -160,8 +167,12 @@ const branchTerm = text => /(?:فرع|فروع)/u.test(clean(text));
 const userTerm = text => /(?:مستخدم|موظف)/u.test(clean(text));
 const travelTerm = text => /(?:سفر|سفريات|سياح)/u.test(clean(text));
 const procedural = text => /(?:استيراد|تصدير|حذف|تعديل|صلاحيات|خطا|مشكل|تكامل|ربط|api|نسخ|كيف (?:اضيف|احذف|اسجل|اغير|افعل|اعمل|اصدر|استخرج))/iu.test(clean(text));
+function planRequest(text) {
+  const t=clean(text);
+  return !branchTerm(t)&&!userTerm(t)&&!procedural(t)&&/(?:^|\s)(?:(?:ما(?: هي)?|ايش|وش|ماهي|كم|قارن|مقارنه|اعطني|اشرح)\s*)?(?:الباقات|باقات(?:كم| وثيق)?)(?:\s|[؟?]|$)/u.test(t);
+}
 function topicOf(text) {
-  if(priceRequest(text))return 'pricing';
+  if(priceRequest(text)||planRequest(text))return 'pricing';
   if(!procedural(text)&&(branchTerm(text)||userTerm(text))&&!/(?:التواصل|تواصل|رقم الدعم|دعم بشري|موظف الدعم)/u.test(clean(text)))return 'limits';
   if(!procedural(text)&&travelTerm(text))return 'travel';
   return null;
@@ -198,15 +209,48 @@ function exactSegment(e,target) {
   const titleParts=planParts(e.title);
   return !heads.length&&titleParts.length===1&&titleParts[0].name===target?e.text.trim():null;
 }
+// A quote is eligible only if it is safe public product/support content.
+// A negative safety warning ("لا ترسل كلمة المرور") remains permitted.
+function safeApprovedQuote(text) {
+  if(typeof text!=='string'||!text.trim()||text.length>1200||actionClaim(text)||hasSecret(text)||omittedPrivate(text)||/(?:\b(?:sk|nx)[-_][\w-]{8,}|\bBearer\s+\S+|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,})/iu.test(text))return false;
+  const t=clean(text);
+  for(const m of t.matchAll(/(?:ارسل|ترسل|ارسال|ابعث|اعطني|ادخل|ادخال|اكتب|كتابه|شارك|مشاركه|زودنا|تزويد|امنحنا)\s*(?:لنا\s*)?(?:كلمه المرور|رمز التحقق|رقم البطاقه|رقم مدني|بيانات الدفع|access token|password|otp)/gu)){
+    if(!/(?:لا|عدم|تجنب)\s*$/u.test(t.slice(Math.max(0,m.index-12),m.index)))return false;
+  }
+  const contacts=contactNumbers(text);
+  if(contacts.size&&(!staffContact(text)||contacts.size!==1))return false;
+  // Only canonical staff WhatsApp links or existing approved Wathik domains.
+  for(const u of urls(text)){
+    const url=u.replace(/[.,؛؟!]$/u,'');
+    if(/^https:\/\/wa\.me\/[1-9]\d{7,14}\/?$/u.test(url)&&staffContact(text))continue;
+    try{supportUrl(url);}catch{return false;}
+  }
+  return true;
+}
+function exactFaqFallback(text,evidence,rules) {
+  const requested=normalize(text);
+  if(!requested)return null;
+  const allowed=new Map();
+  for(const r of (Array.isArray(rules)?rules:[]).slice(0,150)){
+    if(!r||r.enabled===false||r.approved===false||typeof r.keyword!=='string'||typeof r.answer!=='string')continue;
+    if([r.keyword,r.question,...(Array.isArray(r.aliases)?r.aliases:[])].some(x=>typeof x==='string'&&normalize(x)===requested))allowed.set(faqId(r),r.answer.trim().slice(0,1800));
+  }
+  const matches=evidence.filter(e=>allowed.get(e.id)===e.text.trim()&&safeApprovedQuote(e.text));
+  if(!matches.length||new Set(matches.map(e=>e.text.trim())).size!==1)return null;
+  return {text:matches[0].text.trim(),sourceIds:[matches[0].id]};
+}
+const pricedEvidence = e => unitsOf(e.text).some(([,u])=>['ريال','دولار','درهم','جنيه','يورو'].includes(u));
+const pricingContact = e => priceTitle(e.title)&&priceRequest(e.text)&&staffContact(e.text)&&contactNumbers(e.text).size===1&&!pricedEvidence(e);
 // A deliberate exact quote from approved, strongly relevant evidence is safer
 // than a guessed paraphrase after the model failed. This fallback is confined
 // to pricing, plan limits and travel-office capabilities. No generic top hit.
-function evidenceFallback(text,evidence,selection) {
+function evidenceFallback(text,evidence,selection,rules=[]) {
   const {topic,target,ambiguous}=selection;
-  if(!topic||ambiguous)return null;
+  if(ambiguous)return null;
+  if(!topic)return exactFaqFallback(text,evidence,rules);
   const candidates=evidence.filter(e=>{
-    if(actionClaim(e.text)||hasSecret(e.text)||omittedPrivate(e.text)||/(?:\b(?:sk|nx)[-_][\w-]{8,}|\bBearer\s+\S+|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,})/iu.test(e.text)||e.text.length>1200)return false;
-    if(topic==='pricing')return priceTitle(e.title)&&(!/(?:خصم|تخفيض|مجانا|عرض خاص)/u.test(clean(text))||/(?:خصم|تخفيض|مجانا|عرض خاص)/u.test(clean(e.title)))&&unitsOf(e.text).some(([,u])=>['ريال','دولار','درهم','جنيه','يورو'].includes(u));
+    if(!safeApprovedQuote(e.text))return false;
+    if(topic==='pricing')return priceTitle(e.title)&&(!/(?:خصم|تخفيض|مجانا|عرض خاص)/u.test(clean(text))||/(?:خصم|تخفيض|مجانا|عرض خاص)/u.test(clean(e.title)))&&(pricedEvidence(e)||pricingContact(e));
     if(topic==='limits') {
       const branches=branchTerm(text),users=userTerm(text);
       const pairs=unitsOf(e.text);
@@ -215,7 +259,16 @@ function evidenceFallback(text,evidence,selection) {
     return topic==='travel'&&travelTerm(e.title)&&travelTerm(e.text)&&/(?:يمكن|يدعم|خدم|طلب|حجز)/u.test(clean(e.text));
   });
   if(!candidates.length)return null;
-  const selected=candidates.map(e=>({e,text:exactSegment(e,target)})).filter(x=>x.text);
+  let selected=candidates.filter(e=>topic!=='pricing'||pricedEvidence(e)).map(e=>({e,text:exactSegment(e,target)})).filter(x=>x.text);
+  // If no approved numeric prices apply, a specifically published pricing FAQ
+  // may instruct users to ask the staff for a quote. Do not manufacture a
+  // price or infer a particular plan from that contact guidance.
+  if(topic==='pricing'&&!selected.length){
+    const contacts=candidates.filter(pricingContact);
+    if(contacts.length&&new Set(contacts.flatMap(e=>[...contactNumbers(e.text)])).size===1&&new Set(contacts.map(e=>e.text.trim())).size===1)
+      return {text:contacts[0].text.trim(),sourceIds:[contacts[0].id]};
+    return null;
+  }
   if(!selected.length)return null;
   // Detect conflicting amounts or limits for a named plan, including values
   // expressed as Arabic words (one branch, two users, five users, etc.).
@@ -267,9 +320,15 @@ function createV2Agent({env=process.env,clock=Date.now,modelFetch=fetch,retrieve
     if (!evidence.length) return finish(decision('clarify',CLARIFY,'no_evidence'));
     const selection=selectionFor(safe,context,evidence);
     if(selection.ambiguous) return finish(decision('clarify','أي باقة تقصد بالضبط؟','model_clarification'));
+    // A published contact-only pricing policy is authoritative even if a model
+    // might choose to ask more questions. No paid call is needed to relay it.
+    if(selection.topic==='pricing'&&!evidence.some(pricedEvidence)){
+      const contact=evidenceFallback(safe,evidence,selection,rules);
+      if(contact)return finish(decision('answer',contact.text,'evidence_fallback',contact.sourceIds));
+    }
     function degraded(reason) {
       // Never turn a privacy/sensitive-input rejection into a factual reply.
-      const fallback=reason==='sensitive_input'?null:evidenceFallback(safe,evidence,selection);
+      const fallback=reason==='sensitive_input'?null:evidenceFallback(safe,evidence,selection,rules);
       return finish(fallback?decision('answer',fallback.text,'evidence_fallback',fallback.sourceIds):decision('handoff',UNKNOWN,reason));
     }
     let model;
@@ -279,9 +338,9 @@ function createV2Agent({env=process.env,clock=Date.now,modelFetch=fetch,retrieve
     const v=model.value;
     if (!v || !['answer','clarify','handoff'].includes(v.kind) || typeof v.text!=='string' || !v.text.trim() || v.text.length>1200 || !Array.isArray(v.sourceIds) || v.sourceIds.some(id=>typeof id!=='string' || !evidence.some(e=>e.id===id)) || new Set(v.sourceIds).size!==v.sourceIds.length)
       return degraded('invalid_output');
-    if (v.kind==='handoff') {const fallback=evidenceFallback(safe,evidence,selection);return finish(fallback?decision('answer',fallback.text,'evidence_fallback',fallback.sourceIds):decision('handoff',HANDOFF,'model_handoff'));}
+    if (v.kind==='handoff') {const fallback=evidenceFallback(safe,evidence,selection,rules);return finish(fallback?decision('answer',fallback.text,'evidence_fallback',fallback.sourceIds):decision('handoff',HANDOFF,'model_handoff'));}
     if (v.kind==='clarify') {
-      const fallback=evidenceFallback(safe,evidence,selection);
+      const fallback=evidenceFallback(safe,evidence,selection,rules);
       if(fallback)return finish(decision('answer',fallback.text,'evidence_fallback',fallback.sourceIds));
       // Model may choose a useful contextual question, but not embed
       // claims or contacts inside the clarification.

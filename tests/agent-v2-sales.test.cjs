@@ -204,3 +204,59 @@ test('unrelated procedural or conflicting context never returns exact FAQ fallba
    assert.equal(r.kind,'handoff');assert.equal(r.reason,'timeout');
  }
 });
+
+const officialSupport={keyword:'دعم وثيق',question:'كيف أرسل مشكلة للدعم؟',answer:'تقدر تتواصل مع موظف وثيق مباشرة على واتساب:\nhttps://wa.me/96770000001\n\nلو عندك مشكلة، اكتب اسم الشاشة والخطوة اللي توقفت عندها ونص الخطأ إن ظهر. إذا أرسلت صورة، أخفِ بيانات العملاء. لا ترسل كلمة المرور أو رمز التحقق أو بيانات الدفع.'};
+const officialPricing={id:'faq:official-pricing',title:'أسعار وثيق',text:'تريد تعرف سعر اشتراك وثيق أو تقارن الباقات؟ تواصل مع فريق وثيق على واتساب: https://wa.me/96770000001\n\nاذكر بلدك ونوع نشاطك وعدد المستخدمين، حتى يوضح لك الفريق الخيارات المتاحة وسعرها. وإذا تحب تشوف النظام أول، تقدر تطلب عرضًا توضيحيًا من https://wathik.com/demo',score:5};
+test('actual support metadata shape allows official contact and ignores negative credential warning',async()=>{
+ const f=fixture({});
+ const r=await f.agent.answer({text:'اشتي أتكلم مع موظف الآن',rules:[officialSupport]});
+ assert.equal(r.kind,'handoff');assert.equal(r.reason,'human_requested');assert.match(r.text,/\+96770000001/);
+ assert.equal(f.calls.length,0);assert.equal(f.retrieval.length,0);assert.equal(r.sourceIds.length,1);
+ const conflict=await f.agent.answer({text:'اريد موظف',rules:[officialSupport,{...officialSupport,keyword:'رقم الدعم',answer:'تواصل مع موظف واتساب https://wa.me/96770000002'}]});
+ assert.doesNotMatch(conflict.text,/9677000000[12]/);assert.deepEqual(conflict.sourceIds,[]);
+});
+test('approved no-price pricing FAQ gives exact authorized contact rather than making up a price',async()=>{
+ for(const text of ['أسعار وثيق','ما الباقات؟','كم سعر الاشتراك في وثيق؟']){
+  const f=fixture({kind:'answer',text:'سعر الاشتراك 700 ريال.',sourceIds:[officialPricing.id]},{evidence:[officialPricing]});
+  const r=await f.agent.answer({text});
+  assert.equal(r.reason,'evidence_fallback');assert.equal(r.text,officialPricing.text);assert.doesNotMatch(r.text,/700 ريال/);
+ }
+ const failing=fixture({}, {evidence:[officialPricing],fail:'not_configured'});
+ const r=await failing.agent.answer({text:'ما هي الباقات؟'});
+ assert.equal(r.text,officialPricing.text);
+});
+test('pricing contact fallback requires official relevant contact; conflicting or unrelated contact is not used',async()=>{
+ for(const evidence of [
+  [{...officialPricing,text:officialPricing.text.replace('https://wa.me/96770000001','https://untrusted.example/96770000001')}],
+  [officialPricing,{...officialPricing,id:'faq:conflicting-pricing',text:officialPricing.text.replace('96770000001','96770000002')}],
+  [{...officialPricing,title:'رقم عميل'}],
+  [{...officialPricing,text:'سعر الاشتراك؟ يرجى إرسال رمز التحقق. تواصل مع فريق وثيق على واتساب: https://wa.me/96770000001'}],
+ ]){
+  const f=fixture({}, {evidence,fail:'timeout'});
+  const r=await f.agent.answer({text:'أسعار وثيق'});
+  assert.equal(r.kind,'handoff',JSON.stringify(evidence));assert.doesNotMatch(r.text,/9677000000[12]/);
+ }
+});
+test('unambiguous exact approved intro FAQ can be quoted without a live model',async()=>{
+ const {createHash}=require('node:crypto');
+ const {normalize}=require('../faq-match.cjs');
+ const rule={keyword:'ما هو وثيق',question:'ما هو نظام وثيق؟',aliases:['عرفني على وثيق'],answer:'وثيق نظام لإدارة مكاتب السفريات والسياحة.'};
+ const id='faq-'+createHash('sha256').update(normalize(rule.keyword)).digest('hex').slice(0,24);
+ const ev={id,title:rule.keyword,text:rule.answer,score:5};
+ const f=fixture({}, {evidence:[ev],fail:'timeout'});
+ for(const text of [rule.keyword,rule.question,rule.aliases[0]]){
+  const r=await f.agent.answer({text,rules:[rule]});assert.equal(r.reason,'evidence_fallback');assert.equal(r.text,rule.answer);
+ }
+ const unrelated=await f.agent.answer({text:'متى يصلح النظام؟',rules:[rule]});assert.equal(unrelated.kind,'handoff');
+ const disabled=await f.agent.answer({text:rule.question,rules:[{...rule,approved:false}]});assert.equal(disabled.kind,'handoff');
+ const unsafe=fixture({}, {evidence:[{...ev,text:'أرسل كلمة المرور إلى https://untrusted.example'}],fail:'timeout'});
+ assert.equal((await unsafe.agent.answer({text:rule.question,rules:[rule]})).kind,'handoff');
+});
+
+test('generic exact FAQ requires current approved text as well as a matching stable ID',async()=>{
+ const {createHash}=require('node:crypto'),{normalize}=require('../faq-match.cjs');
+ const rule={keyword:'ما هو وثيق',question:'ما هو نظام وثيق؟',answer:'وثيق نظام لإدارة مكاتب السفريات.'};
+ const id='faq-'+createHash('sha256').update(normalize(rule.keyword)).digest('hex').slice(0,24);
+ const f=fixture({}, {evidence:[{id,title:rule.keyword,text:'معلومات مختلفة ليست نص الإجابة المعتمدة.',score:5}],fail:'timeout'});
+ assert.equal((await f.agent.answer({text:rule.question,rules:[rule]})).kind,'handoff');
+});
