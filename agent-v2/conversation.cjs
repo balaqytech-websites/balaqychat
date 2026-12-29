@@ -48,11 +48,17 @@ function createConversation({clock = Date.now, ttlMs = DEFAULT_TTL, pauseMs = HA
     const now = clock();
     return {
       paused: Boolean(state && state.pausedUntil > now),
+      generation: state?.generation,
       history: state && state.expires > now && state.revision === revision
         ? structuredClone(state.history) : []
     };
   }
-  function committed(key, revision, text, reply, kind) {
+  function canSend(key,generation) {
+    const state = entries.get(key);
+    return Boolean(state && state.generation === generation && state.pausedUntil <= clock());
+  }
+  function committed(key, revision, text, reply, kind, generation) {
+    if (generation !== undefined && !canSend(key,generation)) return false;
     prune();
     const previous = snapshot(key,revision);
     const now = clock();
@@ -64,7 +70,7 @@ function createConversation({clock = Date.now, ttlMs = DEFAULT_TTL, pauseMs = HA
     }
     entries.delete(key);
     entries.set(key,{
-      revision,history:[...previous.history,{role:'user',text:safeText(text)},
+      generation:previous.generation ?? Symbol(),revision,history:[...previous.history,{role:'user',text:safeText(text)},
         {role:'assistant',text:safeText(reply)}].slice(-MAX_HISTORY),
       expires:now+ttlMs,pausedUntil:kind==='handoff' ? now+pauseMs : 0
     });
@@ -78,7 +84,13 @@ function createConversation({clock = Date.now, ttlMs = DEFAULT_TTL, pauseMs = HA
       if (!victim) return false;
       entries.delete(victim);
     }
-    entries.set(key,{revision,history:[],expires:clock()+ttlMs,pausedUntil:0});
+    entries.set(key,{generation:Symbol(),revision,history:[],expires:clock()+ttlMs,pausedUntil:0});
+    return true;
+  }
+  function pause(key,revision) {
+    if (!reserve(key,revision)) return false;
+    const now=clock();
+    entries.set(key,{generation:Symbol(),revision,history:[],expires:now+ttlMs,pausedUntil:now+pauseMs});
     return true;
   }
   function reset(key) { entries.delete(key); }
@@ -87,7 +99,7 @@ function createConversation({clock = Date.now, ttlMs = DEFAULT_TTL, pauseMs = HA
     const now = clock();
     return {activeChats:entries.size,pausedChats:[...entries.values()].filter(x=>x.pausedUntil>now).length};
   }
-  return {run,snapshot,committed,reserve,reset,status};
+  return {run,snapshot,committed,reserve,canSend,pause,reset,status};
 }
 
 module.exports = { createConversation, conversationKey, safeText };

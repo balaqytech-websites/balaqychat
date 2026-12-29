@@ -16,7 +16,7 @@ function setup(opts={}){
  function deliver(id='m1',text='price',overrides={},key=secret){
  const raw=Buffer.from(JSON.stringify({session_key:session,remote_jid:'967700000001@s.whatsapp.net',message_id:id,timestamp:Math.floor(now/1000),from_me:false,message_type:'conversation',content:{conversation:text},...overrides}));
  return faq.webhook(raw,{'x-nexus-event':'message.received','x-nexus-signature':'t='+now+',v1='+createHmac('sha256',key).update(now+'.').update(raw).digest('hex')});}
- return {calls,sent,deliver,advance:ms=>{now+=ms;},changeSession:s=>{session=s;},replaceDoc:x=>{doc={...doc,...x};}};
+ return {faq,calls,sent,deliver,advance:ms=>{now+=ms;},changeSession:s=>{session=s;},replaceDoc:x=>{doc={...doc,...x};}};
 }
 test('v2 opt-in precedes matching; disabled flag retains legacy',async()=>{
  const v2=setup(); assert.equal((await v2.deliver()).body.status,'queued'); assert.equal(v2.sent[0].text,'reply price');
@@ -78,4 +78,31 @@ test('reset endpoint is protected by existing admin session and exact Origin',as
  assert.equal((await request(path,{origin:'https://invalid.example','content-type':'application/json',cookie},body)).status,403);
  assert.equal((await request(path,{origin,'content-type':'application/json',cookie},'{}')).status,400);
  assert.equal((await request(path,{origin,'content-type':'application/json',cookie},body)).status,200);
+});
+
+
+test('single pilot JID restricts v2, invalid configured value fails to legacy',async()=>{
+ const x=setup({env:{BALAQY_WATHIK_AGENT_V2_TEST_JID:'967700000001@s.whatsapp.net'}});
+ await x.deliver('m1');await x.deliver('m2','price',{remote_jid:'967700000002@s.whatsapp.net'});
+ assert.deepEqual(x.sent.map(s=>s.text),['reply price','saved legacy']);assert.equal(x.calls.length,1);
+ for(const value of ['bad','967700000001@g.us',' ']){
+  const y=setup({env:{BALAQY_WATHIK_AGENT_V2_TEST_JID:value}});await y.deliver();
+  assert.equal(y.calls.length,0);assert.equal(y.sent[0].text,'saved legacy');
+ }
+});
+test('pause/reset during inference invalidates pending generations, pause expires and manual reset resumes',async t=>{
+ let release,started;const gate=new Promise(r=>release=r),begin=new Promise(r=>started=r);
+ const x=setup({answer:async q=>{if(q.text==='first'){started();await gate;}return {kind:'answer',text:'reply '+q.text};}});
+ const server=require('node:http').createServer((req,res)=>{req.balaqyOrigin='https://chat.example.invalid';if(!x.faq.handle(req,res))res.writeHead(404).end();});
+ const port=await new Promise(r=>server.listen(0,'127.0.0.1',()=>r(server.address().port)));
+ t.after(()=>new Promise(r=>server.close(r)));
+ const post=async op=>fetch('http://127.0.0.1:'+port+'/api/faq/agent-v2/'+op,{method:'POST',headers:{origin:'https://chat.example.invalid','content-type':'application/json'},body:JSON.stringify({remoteJid:'967700000001@s.whatsapp.net'})});
+ const first=x.deliver('m1','first');await begin;const second=x.deliver('m2','second');await new Promise(r=>setImmediate(r));
+ assert.equal((await post('pause')).status,200);
+ assert.equal((await x.deliver('m3','third')).body.status,'ignored');
+ assert.equal((await post('reset')).status,200);release();
+ assert.equal((await first).body.status,'ignored');assert.equal((await second).body.status,'ignored');assert.equal(x.sent.length,0);
+ assert.equal((await x.deliver('m4','fourth')).body.status,'queued');
+ assert.equal((await post('pause')).status,200);assert.equal((await x.deliver('m5')).body.status,'ignored');
+ x.advance(30*60*1000+1);assert.equal((await x.deliver('m6')).body.status,'queued');
 });
