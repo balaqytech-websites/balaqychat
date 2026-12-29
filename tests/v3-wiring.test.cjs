@@ -63,3 +63,26 @@ test('generation telemetry records only reported token counts and preserves unme
 test('safe standalone credential recovery questions remain useful; actual credential is never sent',async()=>{
  const s=setup();await s.deliver('recover','نسيت كلمة المرور');assert.equal(s.calls[0].text,'نسيت كلمة المرور');await s.deliver('secret','كلمة المرور هي tw1234');assert.equal(s.calls[1].text,'[private information omitted]');assert.equal(s.calls[1].history[0].text,'نسيت كلمة المرور');
 });
+
+// Reproduce the seven real wording failures in one signed WhatsApp thread.
+// A simulated unavailable provider proves the safe fallback path, not live AI.
+test('seven observed questions through signed V3 webhook, same sender, no provider and no real WhatsApp',async t=>{
+ const dir=await fs.mkdtemp(join(os.tmpdir(),'wathik-v3-integrated-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const {cases}=require('./fixtures/wathik-v3-holdout.cjs');const {score}=require('./helpers/wathik-v3-score.cjs');
+ const clock=()=>1796890000000,secret='synthetic-integration-secret',sessionKey='synthetic-v3-session';
+ const rules=[{keyword:'ما هو وثيق',question:'ما هو وثيق؟',answer:'وثيق نظام محاسبي وإداري عربي لمكاتب السفر والعمرة والشركات الخدمية.'},
+ {keyword:'أسعار وثيق',question:'كم سعر الاشتراك؟',answer:'تواصل مع فريق وثيق على واتساب https://wa.me/967770404902 للحصول على سعر مخصص حسب احتياجك.'},
+ {keyword:'دعم وثيق',question:'كيف أتواصل مع موظف؟',answer:'تقدر تتواصل مع موظف وثيق على واتساب https://wa.me/967770404902'}];
+ const sent=[];const cfg={configured:true,apiKey:'synthetic-fake-key',sessionKey,base:'https://example.invalid'};
+ const faq=createFaq({config:cfg,clock,env:{STATE_DIRECTORY:dir,BALAQY_WEBHOOK_SECRET:secret,BALAQY_WATHIK_AGENT_V3_ENABLED:'true'},
+ store:{get:async()=>({revision:1,enabled:true,localOnly:true,since:clock()-60000,rules})},assistant:{getSourcePolicy:async()=>({revision:1,sources:[]})},
+ geminiFetch:async()=>{throw Error('offline test; no model calls allowed')},doFetch:async(url,options)=>{assert.equal(url,cfg.base+'/api/v1/messages/text');sent.push(JSON.parse(options.body));return new Response(null,{status:202})}});
+ const questions=['ايش هو وثيق؟','اشتي اتعرف على وثيق؟','معي مكتب سفريات واحتاج له نظام','طيب ارسل لي رقم الموظف','بكم سعر وثيق؟','هل يدعم الرحلات؟','هل وثيق نظام صيدليات؟'];
+ for(let i=0;i<questions.length;i++){
+  const text=questions[i],raw=Buffer.from(JSON.stringify({session_key:sessionKey,remote_jid:'967000000101@s.whatsapp.net',message_id:'observed-'+i,timestamp:Math.floor(clock()/1000),from_me:false,message_type:'conversation',content:{conversation:text}}));
+  const headers={'x-nexus-event':'message.received','x-nexus-signature':'t='+clock()+',v1='+createHmac('sha256',secret).update(clock()+'.').update(raw).digest('hex')};
+  assert.equal((await faq.webhook(raw,headers)).body.status,'queued',text);
+  assert.equal(sent.length,i+1);const c=cases.find(x=>x.text===text);assert.ok(c);const verdict=score(c,sent.at(-1).text,{rules,sources:require('../agent-v3/corpus.json').sources});assert.equal(verdict.pass,true,JSON.stringify(verdict));
+  assert.equal((await faq.webhook(raw,headers)).body.status,'ignored');
+ }
+});

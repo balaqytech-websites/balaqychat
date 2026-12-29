@@ -83,6 +83,8 @@ function intent(text,history){
 }
 function lexical(text,history,rules,sources,docs,kind){
  const n=normalize(text),q=words(text);
+ const road=/(?:رحل[هة]|الرحلات|رحلات|باص|ركاب|مقاعد|passenger|road trip)/iu.test(n);
+ const create=/(?:جديد|جديده|new)/iu.test(n)&&/(?:اضيف|اضافه|انشئ|انشاء|اسجل|تسجيل|افتح|create|add|register)/iu.test(n);
  const chosen=new Set(docs.map(x=>x.id));
  const base=retrieveKnowledge({text,history,rules,sources,limit:6});
  const byId=new Map(base.filter(x=>chosen.has(x.id)).map(x=>[x.id,x.score]));
@@ -101,7 +103,10 @@ function lexical(text,history,rules,sources,docs,kind){
   if(!exact&&!baseScore&&!match.length&&bodyMatch.length<2&&!broad)continue;
   // One weak generic hit cannot become an unrelated recommendation.
   if(!exact&&!baseScore&&!broad&&match.length===1&&q.size>=3&&bodyMatch.length<=1)continue;
-  const score=(exact?80:0)+baseScore+match.length*4+bodyMatch.length+(broad?15:0)+(d.kind==='faq'?2:0);
+  const title=normalize(d.title);
+  const roadBoost=road&&/(?:رحل[هة]|الرحلات|رحلات|باص|ركاب|مقاعد|passenger|road trip)/iu.test(title)?8:0;
+  const createBoost=create&&match.length&&/^(?:اضافه|انشاء|تسجيل|تعريف|create|add|register)/iu.test(title)?9:0;
+  const score=(exact?80:0)+baseScore+match.length*4+bodyMatch.length+(broad?15:0)+(d.kind==='faq'?2:0)+roadBoost+createBoost;
   if(score>0)rank.push({doc:d,score});
  }
  return rank.sort((a,b)=>b.score-a.score||a.doc.id.localeCompare(b.doc.id,'en'));
@@ -317,7 +322,12 @@ function createRetriever({env=process.env,clock=Date.now,doFetch=fetch}={}){
     }
    }
   }
-  return rank.slice(0,6).map(({doc:d,score})=>({id:d.id,title:d.title,text:d.text,...(d.url?{url:d.url}:{}),score:Number(score.toFixed(3))}));
+  // Spend the context budget on different sources first. Preserve a matching
+  // FAQ and the linked help article separately, but avoid multiple chunks of
+  // one help page crowding out stronger alternatives.
+  const used=new Set(),first=[],remaining=[];
+  for(const entry of rank){const d=entry.doc,key=d.kind==='help'&&d.url?d.url:d.id;if(used.has(key))remaining.push(entry);else{used.add(key);first.push(entry);}}
+  return [...first,...remaining].slice(0,6).map(({doc:d,score})=>({id:d.id,title:d.title,text:d.text,...(d.url?{url:d.url}:{}),score:Number(score.toFixed(3))}));
  }
  function status(){return {embeddingEnabled:enabled,embeddingModel:model,indexReady,usedToday:usage.day===day()?usage.count:0,inputBytesToday:usage.day===day()?usage.bytes:0,dailyLimit,dailyBytes,...counters};}
  return {retrieve,status};

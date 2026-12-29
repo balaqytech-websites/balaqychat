@@ -155,3 +155,9 @@ test('build timeout configured separately and expensive builder lock prevents co
  assert.equal(calls,1);
  await assert.rejects(fs.access(path.join(dir,'wathik-v3-embedding-index.json.lock')));
 });
+
+test('specific creation/trip queries prioritize the appropriate workflow without duplicate help passages crowding results',async()=>{
+ const official=[{approved:true,url:'https://wathik.com/help/fictional-vendor-create',title:'إضافة مورد',keywords:'مورد جديد إنشاء مورد',text:'إضافة مورد من المشتريات '+('مورد جديد سجل بيانات المورد من صفحة الموردين. '.repeat(60))},{approved:true,url:'https://wathik.com/help/fictional-vendor-cost',title:'تكلفة مورد',keywords:'مورد تكلفة الخدمة',text:'سجل تكلفة المورد بعد البيع.'}, {approved:true,url:'https://wathik.com/help/fictional-road-report',title:'قراءة ربحية الرحلات',keywords:'ربح أو خسارة رحلة',text:'راجع تقرير ربحية الرحلات بعد تسجيل المصروفات.'}];
+ const r=createRetriever({env:{}});const add=await r.retrieve({text:'كيف أسجل مورد جديد؟',rules:[],sources:official});assert.equal(add[0].title,'إضافة مورد');assert.ok(add.slice(0,2).some(x=>x.title==='تكلفة مورد'));
+ const trips=await r.retrieve({text:'كيف اعرف ربح أو خسارة كل رحلة؟',rules:[{keyword:'الربح والخسارة',question:'ربح أو خسارة',answer:'قائمة الدخل تعرض ربح أو خسارة الفترة.'}],sources:official});assert.ok(trips.slice(0,2).some(x=>x.title==='قراءة ربحية الرحلات'));
+});
