@@ -75,7 +75,8 @@ test('currency and same-source multi-plan mix-ups rejected',async()=>{
  const mixed={id:'faq:all',title:'أسعار الباقات',text:'باقة وثيق سعرها 700 ريال سنوياً. باقة بلس سعرها 1000 ريال سنوياً.',score:5};
  for(const text of ['باقة بلس سعرها 700 ريال سنوياً.','باقة وثيق سعرها 700 دولار سنوياً.']){
   const f=fixture({kind:'answer',text,sourceIds:[mixed.id]}, {evidence:[mixed]});
-  assert.equal((await f.agent.answer({text:'كم السعر؟'})).kind,'handoff');
+  const result=await f.agent.answer({text:'كم السعر؟'});
+  assert.equal(result.reason,'evidence_fallback');assert.equal(result.text,mixed.text);
  }
  const valid=fixture({kind:'answer',text:'باقة بلس سعرها 1000 ريال سنوياً.',sourceIds:[mixed.id]}, {evidence:[mixed]});
  assert.equal((await valid.agent.answer({text:'كم سعر بلس؟'})).kind,'answer');
@@ -111,4 +112,46 @@ test('approved explicit WhatsApp contact link can yield a safe number, never arb
  assert.match(r.text,/\+96770000001/);
  const bad=await f.agent.answer({text:'اريد موظف',rules:[{...support,answer:'تواصل عبر واتساب https://untrusted.example/96770000001'}]});
  assert.doesNotMatch(bad.text,/96770000001|untrusted/);
+});
+
+test('correct comparative answer across both named plans is accepted',async()=>{
+ const source={id:'faq:prices',title:'أسعار الباقات',text:'في بيانات الاختبار: باقة البداية 100 ريال سنوياً وباقة الفريق 200 ريال سنوياً.',score:5};
+ for(const text of ['باقة البداية 100 ريال سنوياً وباقة الفريق 200 ريال سنوياً.','البداية: 100 ريال سنوياً، والفريق: 200 ريال سنوياً.']){
+   const f=fixture({kind:'answer',text,sourceIds:[source.id]}, {evidence:[source]});
+   const r=await f.agent.answer({text:'أسعار الباقات'});
+   assert.equal(r.kind,'answer');assert.equal(r.reason,'grounded_answer');assert.equal(r.text,text);
+ }
+ for(const text of ['باقة البداية 200 ريال سنوياً وباقة الفريق 100 ريال سنوياً.','البداية: 200 ريال سنوياً، والفريق: 100 ريال سنوياً.']){
+   const f=fixture({kind:'answer',text,sourceIds:[source.id]}, {evidence:[source]});
+   const r=await f.agent.answer({text:'أسعار الباقات'});
+   assert.equal(r.reason,'evidence_fallback');assert.equal(r.text,source.text);
+ }
+});
+test('exact approved pricing fallback on model outage, but not unrelated or ambiguous evidence',async()=>{
+ const source={id:'faq:prices',title:'أسعار الباقات',text:'باقة البداية 100 ريال سنوياً وباقة الفريق 200 ريال سنوياً.',score:5};
+ let f=fixture({}, {evidence:[source], fail:'timeout'});
+ let r=await f.agent.answer({text:'ما أسعار الباقات؟'});
+ assert.equal(r.kind,'answer');assert.equal(r.reason,'evidence_fallback');assert.equal(r.text,source.text);
+ r=await f.agent.answer({text:'كيف أضيف عميلاً؟'});
+ assert.equal(r.kind,'handoff');assert.equal(r.reason,'timeout');
+ f=fixture({}, {evidence:[source,{...source,id:'faq:conflict',text:'باقة البداية 500 ريال سنوياً.'}],fail:'timeout'});
+ r=await f.agent.answer({text:'أسعار الباقات'});assert.equal(r.kind,'handoff');assert.equal(r.reason,'timeout');
+ f=fixture({}, {evidence:[{...source,title:'تقرير عدد العمليات'}],fail:'timeout'});
+ r=await f.agent.answer({text:'أسعار الباقات'});assert.equal(r.kind,'handoff');
+});
+test('direct Arabic human requests never invoke the model or retrieval',async()=>{
+ const f=fixture({});
+ for(const text of ['تواصل مع موظف','أريد تواصل مع موظف','أريد التواصل مع موظف','اريد التحدث مع موظف']){
+  const r=await f.agent.answer({text});assert.equal(r.reason,'human_requested');assert.equal(r.kind,'handoff');
+ }
+ assert.equal(f.calls.length,0);assert.equal(f.retrieval.length,0);
+});
+
+test('unlabeled or injected comparative prices do not pass as grounded',async()=>{
+ const source={id:'faq:prices',title:'أسعار الباقات',text:'باقة البداية 100 ريال سنوياً وباقة الفريق 200 ريال سنوياً.',score:5};
+ for(const text of ['السعر 100 ريال سنوياً.','خصم 999 ريال، باقة البداية 100 ريال سنوياً.', 'باقة البداية 100 مستخدم وباقة الفريق 200 ريال سنوياً.']){
+  const f=fixture({kind:'answer',text,sourceIds:[source.id]}, {evidence:[source]});
+  const r=await f.agent.answer({text:'أسعار الباقات'});
+  assert.equal(r.reason,'evidence_fallback');assert.equal(r.text,source.text);
+ }
 });

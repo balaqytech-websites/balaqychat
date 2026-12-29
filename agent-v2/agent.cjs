@@ -32,7 +32,7 @@ const bounded = (text, n=600) => redact(String(text ?? '').slice(0,n))
   .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/gu,' ')
   .trim();
 const hasSecret = text => /(?:كلمة\s*(?:المرور|سر)|رمز\s*(?:التحقق|الدخول)|رقم\s*(?:بطاق(?:ة|ه)|مدني)|(?:password|otp|verification code|credit card|access token|api key))\s*(?:هو|هي|is|[:=])\s*\S/iu.test(text);
-const explicitHuman = text => /(?:^|[\s،.])(?:(?:اريد|ابغي|ابغى|اشتي|بدي|اود|ممكن|خليني|حولي|حولني|وصلني|كلم|اكلم|اتكلم|اتواصل|التواصل|اتصال|تحدث|تكلم)\s*(?:مع\s*|ب\s*|الى\s*)?(?:الموظف|موظف|الدعم البشري|مندوب|شخص حقيقي|بشر)|(?:human|live agent|talk to support))(?:$|[\s؟?.!،])/iu.test(clean(text));
+const explicitHuman = text => /(?:^|[\s،.])(?:(?:(?:اريد|ابغي|ابغى|اشتي|بدي|اود|ممكن|خليني|حولي|حولني|وصلني|كلم|اكلم|اتكلم|اتواصل|تواصل|التواصل|اتصال|تحدث|تكلم|التحدث)\s*){1,3}(?:مع\s*|ب\s*|الى\s*)?(?:الموظف|موظف|الدعم البشري|مندوب|شخص حقيقي|بشر)|(?:human|live agent|talk to support))(?:$|[\s؟?.!،])/iu.test(clean(text));
 const omittedPrivate = text => /\[private information omitted\]/iu.test(text);
 // Directly select a public staff contact from a specifically approved support
 // FAQ; do not treat every number in the knowledge base as the support number.
@@ -74,42 +74,103 @@ const words = text => new Set(clean(text).match(/[\p{L}]{3,}/gu) || []);
 const stop = new Set('هذا هذه الذي التي ذلك تلك هناك هنا ويمكن ايضا علي الي من ان او في مع لكل ليس فقط حيث عند حسب تكون يكون كنت ممكن كيف لي لكم عندك عندكم عشان لك انت انا هي هو لها لها لها عن ولم ولا وما وثيق نظام النظام الباقه باقه السعر الاسعار يوجد يدعم دعم'.split(' '));
 const substantive = text => [...words(text)].filter(w=>!stop.has(w));
 const actionClaim = text => /(?:تم\s+(?:ارسال|تحويل|حجز|تسجيل|تفعيل|انشاء|دفع|الغاء|خصم|اعتماد|استرداد|تقديم|رفع|قبول)|(?:ارسلنا|حولناك|حجزنا|سجلناك|فعلنا|انشانا|خصمنا|اعتمدنا|استرددنا)|(?:سيتم|سوف يتم)\s+(?:الاتصال بك|تحويل طلبك|ارسال طلبك)|(?:مضمون|نضمن لك|اضمن لك)|(?:تواصلنا مع|تمت عمليه))/iu.test(clean(text));
-// Validate claims sentence-by-sentence: a numeric statement must share a
-// supporting source with its numbers, not assemble numbers across plans.
-function grounded(text, evidence) {
-  const all = evidence.map(e=>e.title+'\n'+e.text+'\n'+(e.url||''));
-  if (actionClaim(text) || hasSecret(text)) return false;
-  if (urls(text).some(u=>!all.some(source=>urls(source).includes(u)))) return false;
-  if (/(?:\b(?:sk|nx)[-_][\w-]{8,}|\bBearer\s+\S+)/iu.test(text)) return false;
-  const facts = text.split(/[\n!?؟؛]+|(?<!\d)\.(?!\d)/u).map(s=>s.trim()).filter(Boolean);
-  return facts.every(sentence=>{
-    const ts = substantive(sentence), ns = numeric(sentence);
-    const factsOnly = sentence.replace(/https?:\/\/\S+/giu,'');
-    const fs = substantive(factsOnly);
-    if (!ns.length && fs.length===0) return true;
-    return all.some(src=>{
-      const sw=words(src), nums=new Set(numeric(src));
-      if (!ns.every(n=>nums.has(n))) return false;
-      // If an answer mentions a named plan, require that plan in the
-      // supporting source for the same sentence, not only elsewhere.
-      const plan = clean(sentence).match(/(?:باقه|خطه)\s+(?:ال)?(برو|بلس|وثيق|اساسيه|متقدمه)/gu) || [];
-      const planNames = plan.map(p=>p.split(/\s+/u).at(-1));
-      const units = clean(sentence).match(/(?:دولار|ريال|درهم|جنيه|يورو|شهريا|سنويا|%|٪)/gu) || [];
-      if (units.some(unit=>!clean(src).includes(unit))) return false;
-      if (planNames.some(name=>!clean(src).includes(name))) return false;
-      if (ns.length && planNames.length) {
-        // Do not borrow a different plan's price or limits from the same
-        // multi-plan source. Delimit the source by the named plan headings.
-        const normalized=clean(src);
-        const headings=[...normalized.matchAll(/(?:باقه|خطه)\s+(?:ال)?(برو|بلس|وثيق|اساسيه|متقدمه)/gu)];
-        const segments=headings.map((h,i)=>({name:h[1],body:normalized.slice(h.index,headings[i+1]?.index ?? normalized.length)}));
-        if (!planNames.every(name=>segments.some(seg=>seg.name===name && ns.every(n=>numeric(seg.body).includes(n))))) return false;
-      }
-      // A number alone is not supporting text. Require broad lexical
-      // overlap with the same source; citations do not prove entailment.
-      return fs.length===0 || fs.filter(w=>sw.has(w)).length >= Math.max(1, Math.ceil(fs.length*0.6));
-    });
+const priceRequest = text => /(?:سعر|اسعار|بكم|تكلفه|ثمن|قيمه الاشتراك|كم (?:الاشتراك|تكلف|باقه)|pricing|price|cost)/iu.test(clean(text));
+const priceTitle = text => /(?:سعر|اسعار|تكلفه|قيمه|الباقات|اشتراك|pricing|price|cost)/iu.test(clean(text));
+const numericText = text => clean(text).replace(/(?<=\d)[,،٬](?=\d{3}(?:\D|$))/gu,'').replace(/٫/gu,'.');
+const unitsOf = text => [...numericText(text).matchAll(/(\d+(?:\.\d+)?)\s*(ريال|دولار|درهم|جنيه|يورو|مستخدم[\p{L}]*|فرع[\p{L}]*|%|٪)/gu)].map(m=>[m[1],m[2].startsWith('مستخدم')?'مستخدم':m[2].startsWith('فرع')?'فرع':m[2].replace('٪','%')]);
+function planParts(text, names=new Set()) {
+  const t=clean(text);
+  // Collect explicit named headings (including names configured in approved
+  // FAQ data); exclude generic "a suitable plan" phrases.
+  const explicit=[...t.matchAll(/(?:باقه|خطه)\s+([\p{L}]{2,32})/gu)]
+    .filter(m=>!['مناسبه','معينه','اخرى','افضل','جديده','معتمده','مناسب','السعر','الاشتراك','تشمل','تدعم','سعرها'].includes(m[1]));
+  for(const m of explicit) names.add(m[1].replace(/^ال(?=بلس|برو|وثيق)/u,''));
+  const heads=explicit.map(m=>({name:m[1].replace(/^ال(?=بلس|برو|وثيق)/u,''),index:m.index}));
+  // Common bare headings ("بلس: ...") are accepted only when known from
+  // cited evidence/explicit headings. Do not treat ordinary brand mentions
+  // or pronouns as a plan heading.
+  for(const m of t.matchAll(/(?:^|[\s،؛])([\p{L}]{2,32})\s*(?=[:：]|\d)/gu)) {
+    let name=m[1].replace(/^ال(?=بلس|برو|وثيق)/u,'');
+    if(!names.has(name)&&name.startsWith('و'))name=name.slice(1);
+    if(names.has(name)&&!heads.some(h=>h.name===name&&Math.abs(h.index-m.index)<10)) heads.push({name,index:m.index});
+  }
+  heads.sort((a,b)=>a.index-b.index);
+  return heads.map((h,i)=>({name:h.name,index:h.index,body:t.slice(h.index,heads[i+1]?.index??t.length)}));
+}
+function supportedClaim(claim, supporting) {
+  const ns=numeric(claim), factsOnly=claim.replace(/https?:\/\/\S+/giu,'');
+  const fs=substantive(factsOnly);
+  if(!ns.length&&!fs.length)return true;
+  const units=clean(claim).match(/(?:دولار|ريال|درهم|جنيه|يورو|شهريا|سنويا|%|٪)/gu)||[];
+  const pairs=unitsOf(claim);
+  return supporting.some(src=>{
+    const sw=words(src),nums=new Set(numeric(src)),srcPairs=unitsOf(src);
+    if(!ns.every(n=>nums.has(n)))return false;
+    if(units.some(unit=>!clean(src).includes(unit)))return false;
+    if(pairs.some(p=>!srcPairs.some(q=>q[0]===p[0]&&q[1]===p[1])))return false;
+    return fs.length===0 || fs.filter(w=>sw.has(w)).length>=Math.max(1,Math.ceil(fs.length*0.6));
   });
+}
+// Validate each comparative plan segment independently, including number/unit
+// associations. A source may contain several plans or several cited sources
+// may describe them separately. Never validate numbers across different plans.
+function grounded(text, evidence) {
+  const all=evidence.map(e=>e.title+'\n'+e.text+'\n'+(e.url||''));
+  if(actionClaim(text)||hasSecret(text))return false;
+  if(urls(text).some(u=>!all.some(source=>urls(source).includes(u))))return false;
+  if(/(?:\b(?:sk|nx)[-_][\w-]{8,}|\bBearer\s+\S+)/iu.test(text))return false;
+  const names=new Set(['وثيق','بلس','برو','اساسيه','متقدمه']);
+  all.forEach(src=>planParts(src,names));
+  const sourceParts=all.flatMap(src=>planParts(src,names));
+  const facts=text.replace(/:\s*\n/gu,': ').split(/[\n!?؟؛]+|(?<!\d)\.(?!\d)/u).map(s=>s.trim()).filter(Boolean);
+  return facts.every(sentence=>{
+    const sub=planParts(sentence,names);
+    if(!sub.length) {
+      // Do not give an unlabeled price where evidence has different plans.
+      if(new Set(sourceParts.map(p=>p.name)).size>1&&unitsOf(sentence).some(([,u])=>['ريال','دولار','درهم','جنيه','يورو'].includes(u)))return false;
+      return supportedClaim(sentence,all);
+    }
+    const prefix=clean(sentence).slice(0,sub[0].index).trim();
+    if(numeric(prefix).length||actionClaim(prefix))return false;
+    // A short connective ("بينما"/"أما") is harmless; substantial facts
+    // before a heading must also have support and cannot be silently dropped.
+    if(substantive(prefix).length>2&&!supportedClaim(prefix,all))return false;
+    return sub.every(p=>supportedClaim(p.body,sourceParts.filter(q=>q.name===p.name).map(q=>q.body)));
+  });
+}
+// Safe degraded pricing response, limited specifically to authoritative price
+// FAQ evidence matched to a pricing request. Use the exact approved text,
+// never synthesize amounts, currency or terms from the rejected model output.
+function pricingFallback(text,evidence) {
+  if(!priceRequest(text))return null;
+  const candidates=evidence.filter(e=>priceTitle(e.title)&&/\d/u.test(numericText(e.text)) &&
+    unitsOf(e.text).some(([,unit])=>['ريال','دولار','درهم','جنيه','يورو'].includes(unit)) &&
+    !actionClaim(e.text)&&!hasSecret(e.text)&&!omittedPrivate(e.text)&&!/(?:\b(?:sk|nx)[-_][\w-]{8,}|\bBearer\s+\S+|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,})/iu.test(e.text)&&e.text.length<=1200);
+  if(!candidates.length)return null;
+  const names=new Set();
+  candidates.forEach(e=>planParts(e.title+'\n'+e.text,names));
+  const requested=planParts(text,names).map(p=>p.name);
+  const matching=requested.length?candidates.filter(e=>{
+    const parts=planParts(e.title+'\n'+e.text,names);
+    return requested.every(n=>parts.some(p=>p.name===n));
+  }):candidates;
+  if(!matching.length)return null;
+  // Reject contradictions instead of arbitrarily selecting a price FAQ.
+  const prices=new Map();
+  for(const e of matching)for(const part of planParts(e.title+'\n'+e.text,names)){
+    const values=unitsOf(part.body).filter(([,u])=>['ريال','دولار','درهم','جنيه','يورو'].includes(u)).map(p=>p.join(':')).sort();
+    if(!values.length)continue;
+    const prior=prices.get(part.name);
+    if(prior&&prior!==values.join(','))return null;
+    prices.set(part.name,values.join(','));
+  }
+  const unique=[...new Map(matching.map(e=>[e.text.trim(),e])).values()];
+  // Prefer a single clearly applicable complete answer; when different
+  // authoritative price FAQs cover distinct plans, keep their original text.
+  const combined=unique.map(e=>e.text.trim()).join('\n\n');
+  if(combined.length>1200)return null;
+  if(!prices.size&&unique.length>1)return null;
+  return {text:combined,sourceIds:unique.map(e=>e.id)};
 }
 function createV2Agent({env=process.env,clock=Date.now,modelFetch=fetch,retrieve,harness}={}) {
   const getRetrieve=()=>retrieve ?? require('./knowledge.cjs').retrieveKnowledge;
@@ -138,14 +199,19 @@ function createV2Agent({env=process.env,clock=Date.now,modelFetch=fetch,retrieve
     try {retrieved=await getRetrieve()({text:safe,history:context,rules,sources,limit:6});} catch {return finish(decision('handoff',UNKNOWN,'retrieval_error'));}
     const evidence=(Array.isArray(retrieved)?retrieved:[]).filter(e=>e && typeof e.id==='string' && /^[a-zA-Z0-9:_-]{1,128}$/.test(e.id) && typeof e.title==='string' && typeof e.text==='string' && e.text.trim()).slice(0,6);
     if (!evidence.length) return finish(decision('clarify',CLARIFY,'no_evidence'));
+    function degraded(reason) {
+      // Never turn a privacy/sensitive-input rejection into a pricing reply.
+      const fallback=reason==='sensitive_input'?null:pricingFallback(safe,evidence);
+      return finish(fallback?decision('answer',fallback.text,'evidence_fallback',fallback.sourceIds):decision('handoff',UNKNOWN,reason));
+    }
     let model;
     try {model=await getHarness().generate({system:SYSTEM,payload:{text:safe,history:context,evidence:evidence.map(e=>({id:e.id,title:e.title,text:e.text,...(e.url?{url:e.url}:{})}))},requestId});}
-    catch {return finish(decision('handoff',UNKNOWN,'model_unavailable'));}
-    if (!model?.ok) return finish(decision('handoff',UNKNOWN,typeof model?.reason==='string' && ['model_unavailable','budget_exhausted','invalid_output','sensitive_input','circuit_open','busy','timeout','not_configured'].includes(model.reason)?model.reason:'model_unavailable'));
+    catch {return degraded('model_unavailable');}
+    if (!model?.ok) return degraded(typeof model?.reason==='string' && ['model_unavailable','budget_exhausted','invalid_output','sensitive_input','circuit_open','busy','timeout','not_configured'].includes(model.reason)?model.reason:'model_unavailable');
     const v=model.value;
     if (!v || !['answer','clarify','handoff'].includes(v.kind) || typeof v.text!=='string' || !v.text.trim() || v.text.length>1200 || !Array.isArray(v.sourceIds) || v.sourceIds.some(id=>typeof id!=='string' || !evidence.some(e=>e.id===id)) || new Set(v.sourceIds).size!==v.sourceIds.length)
-      return finish(decision('handoff',UNKNOWN,'invalid_output'));
-    if (v.kind==='handoff') return finish(decision('handoff',HANDOFF,'model_handoff'));
+      return degraded('invalid_output');
+    if (v.kind==='handoff') {const fallback=pricingFallback(safe,evidence);return finish(fallback?decision('answer',fallback.text,'evidence_fallback',fallback.sourceIds):decision('handoff',HANDOFF,'model_handoff'));}
     if (v.kind==='clarify') {
       // Model may choose a useful contextual question, but not embed
       // claims or contacts inside the clarification.
@@ -159,7 +225,7 @@ function createV2Agent({env=process.env,clock=Date.now,modelFetch=fetch,retrieve
     const cited=evidence.filter(e=>v.sourceIds.includes(e.id));
     const result=v.text.trim();
     if (!cited.length || !grounded(result,cited))
-      return finish(decision('handoff',UNKNOWN,'unsupported_answer'));
+      return degraded('unsupported_answer');
     return finish(decision('answer',result,'grounded_answer',v.sourceIds));
   }
   function status(){try{return getHarness().status();}catch{return {configured:false};}}
