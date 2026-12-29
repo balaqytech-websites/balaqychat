@@ -1,0 +1,33 @@
+# V3 retrieval: public knowledge and optional Gemini embeddings
+
+The default is local lexical retrieval. It combines V2 contextual ranking, exact FAQ phrases, local synonym/character-trigram matching and relevance gates. Pricing intent filters out supplier/accounting costs, and specific human-contact and introduction queries prioritize the respective approved FAQ. Unrelated queries need qualifying local evidence, not an arbitrary top hit. Returned passages always originate from currently approved rules or public support documents; a newer panel record for the same canonical URL or FAQ keyword supersedes an older record. A later explicit unapproval suppresses a source. The embedding layer only reranks lexical candidates and cannot invent or resurrect evidence.
+
+## Optional index building (never automatic)
+
+Default CLI is a dry run, reporting counts without using Gemini:
+
+    node agent-v3/build-index.cjs --corpus path/to/public-corpus.json --approved path/to/approved-public-docs.json
+
+Input files may be an array of FAQ rules ({keyword, question, aliases, answer}), an array of approved support records ({approved:true, url, title, keywords, text}), or an object with rules and sources/documents arrays. Public support URLs must satisfy the existing Wathik allowlist. Second file wins on duplicate URL or FAQ keyword. Do not supply production chats, personal information or unpublished docs. The corpus can be dry-run even in the absence of an API key.
+
+Only after cost approval and review of source contents, set BALAQY_WATHIK_AGENT_V3_BUILD_EMBEDDINGS_ENABLED=true and explicitly append --build. Optional --output chooses the index path. This invokes Gemini's synchronous batchEmbedContents with at most 12 separate document requests per batch and a conservative maximum 25 batch calls per build invocation (configurable 1–50). Input to each request is capped at 2400 UTF-8 bytes. Public evidence containing actual secret assignments/obvious injection is skipped; common identifiers, emails, URLs and phone numbers are redacted. Never copy the key to the command line or index.
+
+Existing vectors are reused only if model, dimensions and full source digest match. File is atomically replaced once, after all batches have succeeded, so a failed builder does not replace the last index. Stored entries contain evidence ID, content digest, normalized vector, model/version/dimensions and an aggregate digest, not original text. File cap is 24 MiB and at most 500 documents. An absent, corrupt, stale or incompatible index yields local lexical behavior.
+
+## Embeddings runtime
+
+Both build and query are disabled independently by default. To enable query reranking after approval, set BALAQY_WATHIK_AGENT_V3_QUERY_EMBEDDINGS_ENABLED=true, provide BALAQY_GEMINI_API_KEY from existing config, and deploy a compatible index via BALAQY_WATHIK_AGENT_V3_EMBEDDING_INDEX or STATE_DIRECTORY/wathik-v3-embedding-index.json.
+
+| Setting | Default | Allowed range |
+|---|---:|---:|
+| BALAQY_WATHIK_AGENT_V3_EMBEDDING_MODEL | gemini-embedding-001 | gemini-embedding-001 or gemini-embedding-2 |
+| BALAQY_WATHIK_AGENT_V3_EMBEDDING_DIMENSIONS | 768 | 128–3072 |
+| BALAQY_WATHIK_AGENT_V3_BUILD_CALL_LIMIT | 25 | 1–50 synchronous batch calls per build |
+| BALAQY_WATHIK_AGENT_V3_QUERY_DAILY_LIMIT | 20 | 1–200 |
+| BALAQY_WATHIK_AGENT_V3_QUERY_DAILY_BYTES | 40000 | 100–500000 |
+
+Model names and dimensions must match the index; model migrations require rebuilding because vector spaces differ. The implementation uses REST taskType RETRIEVAL_DOCUMENT/RETRIEVAL_QUERY for embedding-001 and text task prefixes for embedding-2. See Google's official [embedding docs](https://aistudio.google.com/docs/embeddings) and [REST reference](https://aistudio.google.com/api-reference/embeddings). Runtime provider requests have a 3-second timeout and one active request. UTC daily query budget persists atomically in a separate usage file; attempts consume quota, not just successes. Input byte quotas are bounds, not billing estimates. Do not run several processes against one usage file without a transactional shared counter.
+
+Query privacy: no raw query, history, phone, sender ID or other client identifier is sent. The query is reduced to terms already appearing in approved public evidence, with common sensitive patterns blocked entirely; only for an explicit follow-up may preceding public topic terms be included. This is conservative **public-vocabulary semantic reranking**, not unrestricted semantic paraphrase or proof of complete anonymization. The local lexical path remains useful without embeddings. Query vectors are cached in memory for 10 minutes under a digest; no client messages or query vectors are persisted. Metrics are aggregate only.
+
+Tests mock all provider calls. No live embeddings have been built, no actual Gemini quality or charges have been measured, and no production connection has been used.
