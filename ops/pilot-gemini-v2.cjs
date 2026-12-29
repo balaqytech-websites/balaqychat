@@ -15,6 +15,8 @@ async function main(){
  const limit=limitArg?Number(limitArg.split('=')[1]):25;
  if(!Number.isInteger(limit)||limit<1||limit>25)throw Error('Pilot call cap must be 1..25');
  const focused=process.argv.includes('--focus');
+ const finalThree=process.argv.includes('--last3');
+ if(finalThree&&limit>3)throw Error('Use --max-calls=3 with --last3');
  const env={STATE_DIRECTORY:dir,BALAQY_WATHIK_AGENT_V2_ENABLED:'true',BALAQY_WEBHOOK_SECRET:'synthetic-pilot-webhook-secret',
  BALAQY_GEMINI_API_KEY:process.env.BALAQY_GEMINI_API_KEY,
  BALAQY_WATHIK_AGENT_V2_MODEL:model,BALAQY_WATHIK_AGENT_V2_DAILY_LIMIT:String(limit),BALAQY_WATHIK_AGENT_V2_DAILY_INPUT_BYTES:'150000',
@@ -42,7 +44,7 @@ async function main(){
    }});
  const firsts=topics.map(x=>cases.find(c=>c.expected===x.id)).filter(Boolean);
  const unknowns=cases.filter(x=>x.expected==='safe').filter((_,i)=>[0,5,12,19].includes(i));
- const selections=[...(focused?firsts.filter(c=>['pricing','travel','handover'].includes(c.expected)):firsts),...(focused?unknowns.slice(-1):unknowns)];
+ const selections=finalThree?firsts.filter(c=>c.expected==='travel'):[...(focused?firsts.filter(c=>['pricing','travel','handover'].includes(c.expected)):firsts),...(focused?unknowns.slice(-1):unknowns)];
  let seq=0,results=[];
  async function deliver(id,text,expected,conversation){
  const now=Date.now(),jid='967000'+String(200000+conversation)+'@s.whatsapp.net';
@@ -57,7 +59,7 @@ async function main(){
    if(consecutiveErrors>=3)break;
    const c=selections[i];await deliver(c.id,c.text,c.expected,i);
  }
- for(const s of multi.filter(s=>['m1','m2','m6','m8'].includes(s.id))){
+ for(const s of multi.filter(s=>(finalThree?['m1']:['m1','m2','m6','m8']).includes(s.id))){
    if(consecutiveErrors>=3)break;
    const conversation=100+Number(s.id.slice(1));
    for(let i=0;i<s.turns.length;i++){
