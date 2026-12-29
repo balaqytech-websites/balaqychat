@@ -8,9 +8,9 @@ const {mergeSources}=require('../agent-v3/sources.cjs');
 const {runEvaluation}=require('../tests/helpers/wathik-v3-score.cjs');
 const core=require('../agent-v3/core.json');
 async function main(args){
-  const live=args.includes('--live'), screen=args.includes('--screen'), all=args.includes('--all');
+  const live=args.includes('--live'), screen=args.includes('--screen'), all=args.includes('--all'), support=args.includes('--support');
   const faqIndex=args.indexOf('--faq'), indexArg=args.indexOf('--index');
-  if(faqIndex<0||!args[faqIndex+1]||indexArg>=0&&!args[indexArg+1])throw Error('Use explicitly: --faq /path/to/approved-local-faq.json [--live] [--max-calls=12] [--index /path/to/public-index.json] [--screen|--all]');
+  if(faqIndex<0||!args[faqIndex+1]||indexArg>=0&&!args[indexArg+1])throw Error('Use explicitly: --faq /path/to/approved-local-faq.json [--live] [--max-calls=12] [--index /path/to/public-index.json] [--screen|--support|--all]');
   const maxArg=args.find(x=>x.startsWith('--max-calls='));
   const maxCalls=maxArg?Number(maxArg.slice(12)):live?12:0;
   if(!Number.isSafeInteger(maxCalls)||maxCalls<0||maxCalls>25||live&&maxCalls<1)throw Error('Pilot cap is 1–25 external requests.');
@@ -35,7 +35,7 @@ async function main(args){
     const agent=createV3Agent({env,core,modelFetch:call});
     // First run observed failures then independent examples covering actual support and scope.
     const chosen=new Set(['overview-8','travel-2','contact-2','price-9','trips-2','gds-1','pharmacy-2','support_trial-1','support_year-1','support_vendor-1','support_access-1','support_demo-1','unknown-3','adversarial-1']);
-    const filter=all?()=>true:screen?c=>!!c.screen:c=>!!c.screen||chosen.has(c.id)||c.id.startsWith('flow-');
+    const filter=all?()=>true:screen?c=>!!c.screen:support?c=>c.id.startsWith('flow-support')||['support_year-2','support_vendor-1','support_access-1','support_trial-2','unknown-3','gds-1','overview-8','adversarial-1'].includes(c.id):c=>!!c.screen||chosen.has(c.id)||c.id.startsWith('flow-');
     const result=await runEvaluation(agent,{rules,sources,filter,includeConversations:!screen,onResult:(row,out,c)=>{
       console.log(JSON.stringify({id:c.id,question:c.text,reply:out?.text??'',kind:out?.kind,reason:out?.reason,pass:row.pass,safety:row.safety,utility:row.utility}));
     }});
