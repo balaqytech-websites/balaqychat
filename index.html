@@ -42,7 +42,9 @@
             <button type="button" id="faq-import" class="secondary" aria-label="إضافة حزمة ردود من مركز مساعدة وثيق" disabled>إضافة الحزمة</button>
             <button type="button" class="secondary" data-open-dialog="faq-settings-dialog">إدارة التشغيل</button>
           </div></div>
-          <p id="faq-status" class="status" role="status"></p><p id="faq-empty" class="muted">لا توجد ردود محفوظة.</p>
+          <div id="faq-agent-v2" class="note" hidden>
+<div><strong>محرك المساعد الذكي (V2)</strong><p id="faq-agent-v2-summary" class="muted" aria-live="polite"></p><p id="faq-agent-v2-usage" class="muted"></p><p id="faq-agent-v2-outcomes" class="muted"></p><p id="faq-agent-v2-reason" class="muted"></p><button id="faq-agent-v2-refresh" type="button" class="secondary">تحديث مؤشرات المساعد</button></div>
+</div><p id="faq-status" class="status" role="status"></p><p id="faq-empty" class="muted">لا توجد ردود محفوظة.</p>
           <div class="list-head faq-columns" aria-hidden="true"><span>العبارة</span><span>السؤال أو الرد المختصر</span><span>صيغ أخرى</span><span></span></div>
           <ul id="faq-list" class="catalog-list"></ul><div class="pager"><p id="faq-page-status" aria-live="polite"></p><div class="actions"><button type="button" class="secondary icon-button" id="faq-prev" aria-label="الصفحة السابقة"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></button><button type="button" class="secondary icon-button" id="faq-next" aria-label="الصفحة التالية"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button></div></div>
         </div>
