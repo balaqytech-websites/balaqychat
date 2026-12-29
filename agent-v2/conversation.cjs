@@ -19,7 +19,7 @@ function safeText(text) {
   return redact(text).replace(/(?:\d{6,20})@(?:s\.whatsapp\.net|lid)/giu,'[private]').slice(0,600);
 }
 
-function createConversation({clock = Date.now, ttlMs = DEFAULT_TTL, pauseMs = HANDOFF_TTL, maxChats = MAX_CHATS} = {}) {
+function createConversation({clock = Date.now, ttlMs = DEFAULT_TTL, pauseMs = HANDOFF_TTL, maxChats = MAX_CHATS, sanitize = safeText} = {}) {
   const entries = new Map();
   const queues = new Map();
   function prune() {
@@ -70,8 +70,8 @@ function createConversation({clock = Date.now, ttlMs = DEFAULT_TTL, pauseMs = HA
     }
     entries.delete(key);
     entries.set(key,{
-      generation:previous.generation ?? Symbol(),revision,history:[...previous.history,{role:'user',text:safeText(text)},
-        {role:'assistant',text:safeText(reply)}].slice(-MAX_HISTORY),
+      generation:previous.generation ?? Symbol(),revision,history:[...previous.history,{role:'user',text:sanitize(text)},
+        {role:'assistant',text:sanitize(reply)}].slice(-MAX_HISTORY),
       expires:now+ttlMs,pausedUntil:kind==='handoff' ? now+pauseMs : 0
     });
     return true;

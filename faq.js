@@ -39,16 +39,21 @@ document.addEventListener('DOMContentLoaded', () => {
     $('faq-toggle').disabled = !doc || busy || (!doc.enabled && (!doc.ready || !doc.rules.length));
   }
   function renderAgentStatus() {
-    const box=$('faq-agent-v2'), v=doc?.agentV2;
+    const box=$('faq-agent-v2'), v=doc?.agentV3??doc?.agentV2;
     if (!box) return;
-    box.hidden=v?.enabled!==true && v?.configurationError!=='invalid_test_jid';
+    box.hidden=v?.enabled!==true && !v?.configurationError;
     if(box.hidden) return;
     const n=x=>Number.isFinite(x)&&x>=0?ui.number.format(x):'—';
+    $('faq-agent-version').textContent=doc.agentV3?'محرك المساعد الذكي (V3)':'محرك المساعد الذكي (V2)';
     $('faq-agent-v2-control').hidden=v.enabled!==true;
-    $('faq-agent-v2-pilot').textContent=v.configurationError==='invalid_test_jid'?'تعذر تفعيل المساعد: إعداد رقم الاختبار غير صحيح.':v.pilotRestricted?'التجربة مقيدة برقم اختبار واحد.':'الوضع العام (غير مقيد برقم اختبار).';
+    $('faq-agent-v2-pilot').textContent=v.configurationError==='conflicting_switches'?'تعذر التفعيل: أوقف أحد المحركين أولًا.':v.configurationError==='invalid_test_jid'?'تعذر تفعيل المساعد: إعداد رقم الاختبار غير صحيح.':v.pilotRestricted?'التجربة مقيدة برقم اختبار واحد.':'الوضع العام (غير مقيد برقم اختبار).';
     $('faq-agent-v2-summary').textContent=!v.configured?'لم تتم تهيئة Gemini':v.circuitOpen?'الإرسال متوقف مؤقتاً بعد أخطاء متكررة':'المحرك مهيأ';
     $('faq-agent-v2-usage').textContent=v.usageError?'تعذّر التحقق من ميزانية الاستدعاءات؛ المحرك يتوقف احتياطياً':
       'الطلبات المستخدمة اليوم: '+n(v.usedToday)+' / '+n(v.dailyLimit)+' · الطلبات الجارية: '+n(v.active);
+    const cost=$('faq-agent-cost');
+    if(cost){cost.hidden=!doc.agentV3;cost.textContent=doc.agentV3?'Tokens مُبلّغ عنها اليوم: '+n(v.inputTokensToday)+' إدخال / '+n(v.outputTokensToday)+' إخراج · تقدير الجزء المقاس: '+(Number.isFinite(v.estimatedGenerationUsd)?'$'+v.estimatedGenerationUsd.toFixed(4):'غير متاح')+(v.unmeasuredAttemptsToday?' · طلبات غير مقاسة: '+n(v.unmeasuredAttemptsToday):''):'';}
+    const retrieval=$('faq-agent-retrieval'), r=v.retrieval;
+    if(retrieval){retrieval.hidden=!doc.agentV3||!r;retrieval.textContent=!r?'':r.embeddingEnabled?('البحث الدلالي: '+(r.indexReady?'الفهرس جاهز':'بانتظار الفهرس')+' · طلبات اليوم: '+n(r.usedToday)+' / '+n(r.dailyLimit)+' · أخطاء: '+n(r.embeddingFailures)):'البحث الدلالي متوقف؛ البحث النصي متاح.';}
     $('faq-agent-v2-outcomes').textContent='إجابات: '+n(v.counters?.answer||0)+' · استيضاحات: '+n(v.counters?.clarify||0)+' · إحالات: '+n(v.counters?.handoff||0)+' · محادثات متوقفة: '+n(v.conversation?.pausedChats);
     const labels={grounded_answer:'إجابة مبنية على مصدر معتمد',grounded:'إجابة من مصدر معتمد',greeting:'تحية',sales_needs:'استيضاح الاحتياج',no_evidence:'لا يوجد مصدر كافٍ',budget_exhausted:'انتهت ميزانية اليوم',model_unavailable:'المزود غير متاح',invalid_output:'مخرجات غير صالحة',sensitive_input:'محتوى حساس',circuit_open:'المزود متوقف احتياطياً',human_requested:'طلب موظف',model_handoff:'إحالة لموظف',unsupported_answer:'رفض إجابة غير موثقة',model_clarification:'طلب توضيح',timeout:'انتهت مهلة الاتصال'};
     const latest=Array.isArray(v.recentReasons)?v.recentReasons.at(-1):null;
@@ -56,7 +61,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   let controlBusy=false;
   async function agentControl(action) {
-    if(controlBusy||busy||doc?.agentV2?.enabled!==true)return;
+    if(controlBusy||busy||(doc?.agentV3??doc?.agentV2)?.enabled!==true)return;
+    const version=doc?.agentV3?'v3':'v2';
     const field=$('faq-agent-v2-jid'), note=$('faq-agent-v2-control-status');
     let remoteJid=String(field.value||'').trim();
     if(/^\+[\d\s()-]{6,24}$/u.test(remoteJid))remoteJid=remoteJid.replace(/[^\d]/gu,'')+'@s.whatsapp.net';
@@ -69,7 +75,7 @@ document.addEventListener('DOMContentLoaded', () => {
     field.value='';
     $('faq-agent-v2-pause').disabled=$('faq-agent-v2-reset').disabled=true;
     try{
-      const r=await fetch('api/faq/agent-v2/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({remoteJid})});
+      const r=await fetch('api/faq/agent-'+version+'/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({remoteJid})});
       const out=await r.json();
       if(!r.ok){
         note.textContent=out.error==='pilot_restricted'?'هذا الرقم ليس رقم الاختبار المخصص.':'تعذر تعديل حالة المحادثة.';return;
@@ -139,7 +145,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const res = await fetch('api/faq', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ revision: doc.revision, rules, enabled, localOnly }) });
       const out = await res.json();
       if (!res.ok) { say(errors[out.error] || 'تعذّر الحفظ.'); return false; }
-      doc = {...out,agentV2:out.localOnly===true?(out.agentV2??doc.agentV2):undefined}; render(); return true;
+      doc = {...out,agentV2:out.localOnly===true?(out.agentV2??doc.agentV2):undefined,agentV3:out.localOnly===true?(out.agentV3??doc.agentV3):undefined}; render(); return true;
     } catch { say('تعذّر الاتصال بالخادم. حدّث الصفحة للتأكد من حالة الحفظ.'); return false; }
     finally { busy = false; controls(); }
   }
