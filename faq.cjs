@@ -94,7 +94,8 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
   const invalidPilot = pilotRestricted && !validJid(pilotJid);
   const agentEnabled = (v2Requested || v3Requested) && !invalidPilot && !conflict;
   const useAgentFor = jid => agentEnabled && (!pilotRestricted || jid === pilotJid);
-  const conversations = createConversation({clock});
+  const sanitize = version===3 ? require('./agent-v3/privacy.cjs').safeTextV3 : safeText;
+  const conversations = createConversation({clock,sanitize});
   const agent = () => version===3 ? (v3Agent ||= require('./agent-v3/agent.cjs').createV3Agent({env,clock,modelFetch:geminiFetch,core:require('./agent-v3/core.json')})) : (v2Agent ||= require('./agent-v2/agent.cjs').createV2Agent({env,clock,modelFetch:geminiFetch}));
   const sourcePolicy = async () => {
     const policy = await assistant?.getSourcePolicy?.();
@@ -137,7 +138,7 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
         const state=conversations.snapshot(key,memoryRevision);
         if (!conversations.canSend(key,receipt.generation)) return ignore;
         const outcome = await agent().answer({
-          text:safeText(text),history:state.history,rules:latest.rules,sources,requestId:id
+          text:sanitize(text),history:state.history,rules:latest.rules,sources,requestId:id
         });
         if (!conversations.canSend(key,receipt.generation)) return ignore;
         if (!outcome || !['answer','clarify','handoff'].includes(outcome.kind) ||

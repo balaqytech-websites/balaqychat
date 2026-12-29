@@ -59,3 +59,7 @@ test('generation telemetry records only reported token counts and preserves unme
  const s=h.status();assert.equal(s.inputTokensToday,2000);assert.equal(s.outputTokensToday,220);assert.equal(s.measuredAttemptsToday,1);assert.equal(s.unmeasuredAttemptsToday,1);assert.ok(Math.abs(s.estimatedGenerationUsd-0.00115)<1e-8);
  const other=createHarness({env,doFetch:fetcher});await other.generate(input);const after=other.status();assert.equal(after.usedToday,3);assert.equal(after.inputTokensToday,4000);assert.equal(after.unmeasuredAttemptsToday,1);
 });
+
+test('safe standalone credential recovery questions remain useful; actual credential is never sent',async()=>{
+ const s=setup();await s.deliver('recover','نسيت كلمة المرور');assert.equal(s.calls[0].text,'نسيت كلمة المرور');await s.deliver('secret','كلمة المرور هي tw1234');assert.equal(s.calls[1].text,'[private information omitted]');assert.equal(s.calls[1].history[0].text,'نسيت كلمة المرور');
+});
