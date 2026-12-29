@@ -9,7 +9,7 @@ const MAX_SOURCES = 75;
 const MAX_HITS = 6;
 const MAX_QUERY = 600;
 const MAX_CHUNK = 1100;
-const STOP = new Set(normalize('ما ماذا من الى عن في على هل هو هي هم هذا هذه ذلك تلك الذي التي كيف اي اين متى طيب تمام ممكن اريد ابغى اشتي ابي بغيت نحنا نحن معانا معنا عندكم عندنا عندي عندك عنده عندها عندهم لو اذا بس ايضا او و يا لي لك له لها النظام نظام وثيق برنامج برامج التطبيق تطبيق خدمة خدمات عملاء العميل عمل ممكن اقدر قدرت يستطيع تستطيع يقدر تقدر يدعم تدعم يدعمها تدعمها موجود متوفر فيه فيها فيهاش فيهش هوين ان هلما يمكن ممكن ام حاجة الشي شي كذا ذاك اول ثاني ثانية الثاني الثانية الثالث الثالثة شكرا شكر سلام السلام عليكم مرحبا هلا صباح مساء خير الخير حق لو سمحت سمحت اعرف أعرف وريني اطلع أطلع اشوف أشوف اشوفها ارى اريد اعطني عطيني ينفع يشتغل اشتغل نشتغل نقدر اقدر أقدر استطيع استطاع ضيف اضيف أضيف اضافة إضافة أضيفه اسجل أسجل تسجيل نضيف سجلت اغير أغير غيرت حدد تحديد لكل كل عندى عندي معي معنا نحن احنا مع عبر بخصوص بواسطه باستخدام طريقه بطريقة طريق طرق ايش وش شنو فين وين اين ما هي ماهي انا وأنا وانا جديد الجديدة الجديد جديده محدده محددة موجوده موجودة على حسب حالة للاستخدام لنظام بالنظام للنظام برنامجنا بالنسبه ok hello hi please can does do the a an is are it this that for of').split(' '));
+const STOP = new Set(normalize('ما ماذا من الى عن في على هل هو هي هم هذا هذه ذلك تلك الذي التي كيف اي اين متى طيب تمام ممكن اريد ابغى اشتي ابي بغيت نحنا نحن معانا معنا عندكم عندنا عندي عندك عنده عندها عندهم لو اذا بس ايضا او و يا لي لك له لها النظام نظام وثيق برنامج برامج التطبيق تطبيق خدمة خدمات عملاء العميل عمل ممكن اقدر قدرت يستطيع تستطيع يقدر تقدر يدعم تدعم يدعمها تدعمها موجود متوفر فيه فيها فيهاش فيهش هوين ان هلما يمكن ممكن ام حاجة الشي شي كذا ذاك اول ثاني ثانية الثاني الثانية الثالث الثالثة الرابع الرابعة الخامس الخامسة الاول الاولى الاخيره الاخيرة الاخير باقي الباقي الاخرى الاخر أخرى اخر نفسه نفسها نفسهم second first third fourth fifth last same other شكرا شكر سلام السلام عليكم مرحبا هلا صباح مساء خير الخير حق لو سمحت سمحت اعرف أعرف وريني اطلع أطلع اشوف أشوف اشوفها ارى اريد اعطني عطيني ينفع يشتغل اشتغل نشتغل نقدر اقدر أقدر استطيع استطاع ضيف اضيف أضيف اضافة إضافة أضيفه اسجل أسجل تسجيل نضيف سجلت اغير أغير غيرت حدد تحديد لكل كل عندى عندي معي معنا نحن احنا مع عبر بخصوص بواسطه باستخدام طريقه بطريقة طريق طرق ايش وش شنو فين وين اين ما هي ماهي انا وأنا وانا جديد الجديدة الجديد جديده محدده محددة موجوده موجودة على حسب حالة للاستخدام لنظام بالنظام للنظام برنامجنا بالنسبه ok hello hi please can does do the a an is are it this that for of what about how much').split(' '));
 const GROUPS = [
   ['سعر','اسعار','الاسعار','ثمن','اثمان','تكلفة','تكلفه','تكاليف','رسوم','بكم','تكلف','تكلفه','كلفة','قيمه','قيمة','price','pricing','cost','fee'],
   ['اشتراك','اشتراكات','الاشتراك','اشتراكي','اشترك','subscription'],
@@ -129,17 +129,28 @@ function documents(rules,sources) {
   }
   return docs.map(d=>({...d,index:tokenize(d.keys.join(' ')),body:tokenize(d.text),phrases:d.keys.map(normalize).filter(Boolean)}));
 }
-const FOLLOW = /(?:^| )(?:طيب|تمام|وكمان|وكذا|يعني|وكذاك|وماذا|وهل|وكم|وبكم|وهذا|وهذه|وذا|ذاك|هذي|تدعمها|يدعمها|فيها|فيه|ها|معها|الثاني|الثانيه|الثالث|الثالثه|الاول|الاولي|same|also|what about)(?: |$)/u;
-const REF = /(?:^| )(?:تدعمها|يدعمها|فيها|فيه|ها|معها|الثاني|الثانيه|الثالث|الثالثه|الاول|الاولي|same)(?: |$)/u;
+const REF = /(?:^| )(?:[وف]?(?:الاول|الاولي|الثاني|الثانيه|الثالث|الثالثه|الرابع|الرابعه|الخامس|الخامسه|الاخير|الاخيره|الاخري|الاخر|ذاك|هذي|هذا|هذه|تدعمها|يدعمها|فيها|فيه|ها|معها|نفسه|نفسها|باقي|الباقي)|first|second|third|fourth|fifth|last|same|other|it)(?: |$)/u;
+const QUESTION = /(?:^| )(?:[وف]?(?:كم|بكم|هل|كيف|ماذا|ليش|لماذا)|how|much|what)(?: |$)/u;
+const CONNECTOR = /(?:^| )(?:طيب|تمام|وكمان|وكذا|يعني|وكذاك|وماذا|وهل|وكم|وبكم|وهذا|وهذه|وذا|also|what about)(?: |$)/u;
 const GENERIC = new Set(['سعر','اشترك','اشتراك','باقه','حساب','دفع','مستخدم','سنوي','شهري','خصم','مع','قيمة'].map(w=>aliases.get(normalize(w))||normalize(w)));
-function followContext(text,query,history) {
+function elliptical(text,query) {
   const n=normalize(text);
-  // Bare greetings/thanks and turns with unrelated fresh content never inherit context.
-  if(!FOLLOW.test(n) || query.size>5 || (!REF.test(n) && [...query].some(w=>!GENERIC.has(w)))) return new Set();
+  if(query.size>5 || [...query].some(w=>!GENERIC.has(w))) return false;
+  // An ordinal or pronoun can refer to the immediately preceding topic even with
+  // a conjunction attached ("والثانية كم؟"). A bare acknowledgement cannot.
+  return REF.test(n) || (QUESTION.test(n) && (CONNECTOR.test(n) || query.size===0));
+}
+function followContext(text,query,history) {
+  if(!elliptical(text,query)) return new Set();
   const userTurns = (Array.isArray(history)?history:[]).slice(-8).filter(t=>t?.role==='user' && typeof t.text==='string');
+  // Use prior user topic, never assistant-generated facts as source terms.
+  // Only walk back through a chain of references. A new topic or greeting ends
+  // the chain, even if an older turn would have matched a rule.
   for(let i=userTurns.length-1;i>=0;i--) {
-    const previous=tokenize(userTurns[i].text.slice(0,MAX_QUERY));
-    if(previous.size && (!FOLLOW.test(normalize(userTurns[i].text)) || [...previous].some(w=>!GENERIC.has(w)))) return previous;
+    const previousText=userTurns[i].text.slice(0,MAX_QUERY);
+    const previous=tokenize(previousText);
+    if(elliptical(previousText,previous)) continue;
+    return previous;
   }
   return new Set();
 }
