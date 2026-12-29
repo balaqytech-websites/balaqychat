@@ -41,7 +41,7 @@ test('same sender FIFO, failed send not remembered, stable retry key',async()=>{
  assert.ok(!x.calls.at(-1).history.some(x=>x.text==='failed'));assert.equal(x.sent.at(-1).idempotency_key,x.sent.at(-2).idempotency_key);
 });
 test('handoff commits only if accepted; subsequent messages pause then expire',async()=>{
- let status=500;const x=setup({answer:async()=>({kind:'handoff',text:'contact staff'}),status:()=>status});
+ let status=500;const x=setup({answer:async()=>({kind:'handoff',reason:'human_requested',text:'contact staff'}),status:()=>status});
  assert.equal((await x.deliver('m1')).code,503);status=202;assert.equal((await x.deliver('m2')).body.status,'queued');assert.equal((await x.deliver('m3')).body.status,'ignored');assert.equal(x.calls.length,2);
  x.advance(30*60*1000+1);await x.deliver('m4');assert.deepEqual(x.calls.at(-1).history,[]);
 });
@@ -105,4 +105,25 @@ test('pause/reset during inference invalidates pending generations, pause expire
  assert.equal((await x.deliver('m4','fourth')).body.status,'queued');
  assert.equal((await post('pause')).status,200);assert.equal((await x.deliver('m5')).body.status,'ignored');
  x.advance(30*60*1000+1);assert.equal((await x.deliver('m6')).body.status,'queued');
+});
+
+test('temporary handoff fallback does not pause or contaminate earlier context',async()=>{
+ const x=setup({answer:async q=>q.text==='unavailable'
+   ? {kind:'handoff',reason:'model_unavailable',text:'temporary fallback'}
+   : {kind:'answer',reason:'grounded',text:'reply '+q.text}});
+ assert.equal((await x.deliver('m1','known')).body.status,'queued');
+ assert.equal((await x.deliver('m2','unavailable')).body.status,'queued');
+ assert.equal((await x.deliver('m3','follow up')).body.status,'queued');
+ assert.equal(x.calls.length,3);
+ assert.deepEqual(x.calls[2].history,[{role:'user',text:'known'},{role:'assistant',text:'reply known'}]);
+ assert.equal(x.sent[2].text,'reply follow up');
+});
+test('unsupported, model-selected, and sensitive handoff referrals do not silence follow-up',async()=>{
+ for(const reason of ['unsupported_answer','model_handoff','sensitive_input','budget_exhausted','invalid_output']){
+  const x=setup({answer:async q=>q.text==='initial'
+   ? {kind:'handoff',reason,text:'contact support'}:{kind:'clarify',reason:'clarification',text:'which product?'}});
+  assert.equal((await x.deliver('m1','initial')).body.status,'queued');
+  assert.equal((await x.deliver('m2','follow up')).body.status,'queued');
+  assert.deepEqual(x.calls[1].history,[]);
+ }
 });

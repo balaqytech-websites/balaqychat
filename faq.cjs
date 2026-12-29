@@ -144,7 +144,11 @@ function createFaq({ config, env = process.env, clock = Date.now, doFetch = fetc
         });
         await result.body?.cancel().catch(()=>{});
         if (result.status !== 202) {recent.delete(id);return unavailable;}
-        conversations.committed(key,latest.revision,text,outcome.text,outcome.kind,receipt.generation);
+        // Temporary/unsupported referrals are replies, not a human takeover.
+        // Preserve the previous grounded context; do not record fallback output as fact.
+        if (outcome.kind !== 'handoff' || outcome.reason === 'human_requested') {
+          conversations.committed(key,latest.revision,text,outcome.text,outcome.kind,receipt.generation);
+        }
         return {code:200,body:{status:'queued'}};
       });
       if (!queued) {recent.delete(id);return busy;}
