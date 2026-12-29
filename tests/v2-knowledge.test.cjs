@@ -1,0 +1,67 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const {join}=require('node:path');
+const {tmpdir}=require('node:os');
+const {retrieveKnowledge}=require('../agent-v2/knowledge.cjs');
+const {createAssistant}=require('../assistant.cjs');
+const rules=[
+ {keyword:'أسعار وثيق',question:'كم سعر الاشتراك السنوي؟',aliases:['كم الباقة','بكم اشتراك'],answer:'باقة تجريبية ألف ريال سنوياً، فرع واحد. https://wathik.com/help/plans'},
+ {keyword:'الفروع',question:'كم فرع يدعم النظام؟',aliases:['إدارة الفروع'],answer:'يدعم إدارة الفروع حسب الباقة.'},
+ {keyword:'الرحلات البرية',question:'هل يدعم الرحلات؟',aliases:['رحلات الباصات'],answer:'إدارة رحلات الحافلات.'},
+ {keyword:'فاتورة شراء',question:'كيف أسجل مشتريات؟',answer:'من قسم المشتريات أنشئ فاتورة شراء.'},
+ {keyword:'خدمة سرية',question:'خدمة سرية',answer:'لا يظهر',approved:false},
+];
+const approved={title:'إقفال الحسابات',keywords:'فترة مالية إغلاق محاسبة',text:'اختر الفترة المالية ثم راجع القيود قبل الإغلاق.',approved:true,url:'https://help.wathik.com/accounting'};
+const unapproved={...approved,title:'معلومات خاصة',text:'معلومات خاصة سرية غير معتمدة للنشر',url:'https://help.wathik.com/private',approved:false};
+test('Arabic forms, alias and Yemeni speech resolve active FAQ with verified source',()=>{
+ const a=retrieveKnowledge({text:'اشتي اعرف بكم اشتراك؟',rules});
+ assert.equal(a[0].title,'أسعار وثيق');
+ assert.equal(a[0].url,'https://wathik.com/help/plans');
+ assert.equal(a[0].text,rules[0].answer);
+ assert.ok(a[0].score>0);
+ const b=retrieveKnowledge({text:'كيف اسجل فواتير المشتريات؟',rules});
+ assert.equal(b[0].title,'فاتورة شراء');
+});
+test('follow-up retrieves earlier topic with current constraint; unrelated turns do not inherit',()=>{
+ const greeting=[{role:'user',text:'هل يدعم الرحلات البرية؟'},{role:'assistant',text:'يدعم رحلات الحافلات'}];
+ const hits=retrieveKnowledge({text:'طيب هل تدعمها الباقة الثانية؟',history:greeting,rules});
+ assert.ok(hits.some(h=>h.title==='الرحلات البرية')||hits.some(h=>h.title==='الفروع'));
+ assert.deepEqual(retrieveKnowledge({text:'ما شكل كوكب زحل؟',history:greeting,rules}),[]);
+ assert.deepEqual(retrieveKnowledge({text:'السلام عليكم',history:greeting,rules}),[]);
+ assert.deepEqual(retrieveKnowledge({text:'شكرا',history:greeting,rules}),[]);
+});
+test('only active panel FAQ and approved official-domain sources are eligible',()=>{
+ const corrupt={...approved,url:'https://wathik.com.evil.test/help'};
+ assert.deepEqual(retrieveKnowledge({text:'معلومات خاصة سرية',rules,sources:[unapproved]}),[]);
+ assert.deepEqual(retrieveKnowledge({text:'إقفال الحسابات',sources:[corrupt]}),[]);
+ const a=retrieveKnowledge({text:'إقفال الفترات المالية',sources:[approved,unapproved,corrupt]});
+ assert.equal(a[0].url,approved.url);
+ assert.equal(a[0].text,approved.text);
+ assert.equal(retrieveKnowledge({text:'خدمة سرية',rules}).length,0);
+});
+test('stable IDs across calls, bounded outputs, malformed entries do not enter evidence',()=>{
+ const inputs={text:'اسعار الاشتراك',rules:[...rules,null,{}],sources:[null,{}]};
+ const a=retrieveKnowledge(inputs), b=retrieveKnowledge({...inputs,rules:inputs.rules.slice().reverse()});
+ assert.equal(a[0].id,b[0].id);
+ assert.match(a[0].id,/^faq-[0-9a-f]{24}$/);
+ assert.equal(retrieveKnowledge({...inputs,limit:0}).length,0);
+ assert.equal(retrieveKnowledge({...inputs,limit:1}).length,1);
+ assert.deepEqual(retrieveKnowledge({text:'x'.repeat(601),rules}),[]);
+ assert.deepEqual(retrieveKnowledge({text:'زحل',rules}),[]);
+});
+test('approved-source accessor checks config without model or mutation, malformed config fails closed',async t=>{
+ const dir=await fs.mkdtemp(join(tmpdir(),'kb-v2-'));
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const file=join(dir,'wathik-assistant.json');
+ const a=createAssistant({env:{STATE_DIRECTORY:dir},doFetch:()=>{throw Error('network forbidden');}});
+ assert.deepEqual(await a.getApprovedSources(),[]);
+ const doc={revision:1,enabled:false,dailyLimit:25,sources:[approved,unapproved]};
+ await fs.writeFile(file,JSON.stringify(doc));
+ const before=await fs.readFile(file);
+ assert.deepEqual(await a.getApprovedSources(),[approved]);
+ assert.deepEqual(await fs.readFile(file),before);
+ await fs.writeFile(file,'{broken');
+ assert.deepEqual(await a.getApprovedSources(),[]);
+});

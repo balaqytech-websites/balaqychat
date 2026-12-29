@@ -1,0 +1,152 @@
+'use strict';
+
+const {createHash} = require('node:crypto');
+const {normalize} = require('../faq-match.cjs');
+const {supportUrl} = require('../assistant.cjs');
+
+const MAX_RULES = 150;
+const MAX_SOURCES = 75;
+const MAX_HITS = 6;
+const MAX_QUERY = 600;
+const MAX_CHUNK = 1100;
+const STOP = new Set(normalize('ما ماذا من الى عن في على هل هو هي هم هذا هذه ذلك تلك الذي التي كيف اي اين متى طيب تمام ممكن اريد ابغى اشتي ابي بغيت نحنا نحن معانا معنا عندكم عندنا عندي عندك عنده عندها عندهم لو اذا بس ايضا او و يا لي لك له لها النظام نظام وثيق برنامج برامج التطبيق تطبيق خدمة خدمات عملاء العميل عمل ممكن اقدر قدرت يستطيع تستطيع يقدر تقدر يدعم تدعم يدعمها تدعمها موجود متوفر فيه فيها فيهاش فيهش هوين ان هلما يمكن ممكن ام حاجة الشي شي كذا ذاك اول ثاني ثانية الثاني الثانية الثالث الثالثة شكرا شكر سلام السلام عليكم مرحبا هلا صباح مساء خير الخير ok hello hi please can does do the a an is are it this that for of').split(' '));
+const GROUPS = [
+  ['سعر','اسعار','الاسعار','ثمن','اثمان','تكلفة','تكلفه','تكاليف','رسوم','بكم','كم','قيمه','قيمة','price','pricing','cost','fee'],
+  ['اشتراك','اشتراكات','الاشتراك','اشتراكي','اشترك','subscription'],
+  ['باقة','باقه','باقات','الباقات','الباقة','plan','plans','package','packages'],
+  ['فرع','فروع','الفروع','الفروعه','branch','branches'],
+  ['مستخدم','مستخدمين','مستخدمون','المستخدمين','موظف','موظفين','موظفون','user','users','employee','employees'],
+  ['فاتورة','فاتوره','فواتير','الفواتير','invoice','invoices','bill'],
+  ['بيع','مبيعات','المبيعات','sales','sale'],
+  ['شراء','مشتريات','المشتريات','purchase','purchases'],
+  ['دفع','مدفوعات','المدفوعات','ادفع','سداد','اسدد','تسديد','payment','pay','payments'],
+  ['حساب','حسابات','الحسابات','account','accounts'],
+  ['صلاحية','صلاحيات','الصلاحيات','اذونات','permission','permissions'],
+  ['رحلة','رحله','رحلات','الرحلات','trip','trips'],
+  ['تجربة','تجربه','تجريب','اجرب','جرب','ديمو','demo','trial'],
+  ['يمن','اليمن','يمني','اليمنية','اليمنيه','yemen'],
+  ['مكتب','مكاتب','المكاتب','وكالة','وكاله','وكالات','agency','agencies'],
+  ['سفر','السفر','سياحة','سياحه','السياحة','سفريات','travel','tourism'],
+  ['رصيد','ارصدة','ارصده','balance','balances'],
+  ['تقارير','تقرير','التقارير','report','reports'],
+  ['محاسبة','محاسبه','المحاسبة','محاسبي','محاسبيه','accounting'],
+  ['حجز','حجوزات','الحجوزات','booking','bookings','reservation'],
+  ['مورد','موردين','موردون','الموردين','supplier','suppliers','vendor','vendors'],
+  ['عملة','عمله','عملات','العملات','currency','currencies'],
+  ['واتساب','واتس','وتساب','whatsapp'],
+  ['سنوي','سنوية','سنويه','سنة','سنه','سنوات','yearly','annual'],
+  ['شهري','شهرية','شهريه','شهر','اشهر','monthly'],
+  ['خصم','خصومات','تخفيض','تخفيضات','discount','discounts'],
+];
+function bare(word) {
+  return word.length >= 5 && word.startsWith('ال') ? word.slice(2) : word;
+}
+const aliases = new Map();
+for (const group of GROUPS) for (const word of group) {
+  aliases.set(normalize(word), normalize(group[0]));
+  aliases.set(bare(normalize(word)), normalize(group[0]));
+}
+function tokenize(value) {
+  if (typeof value !== 'string') return new Set();
+  const prepared = normalize(value.replace(/https?:\/\/\S+/giu, ' ').replace(/[\u0660-\u0669]/gu, c=>String(c.charCodeAt(0)-0x660)).replace(/[\u06f0-\u06f9]/gu,c=>String(c.charCodeAt(0)-0x6f0)));
+  const result = new Set();
+  for (let w of prepared.split(' ')) {
+    if (w.length < 2 || /^\p{N}+$/u.test(w) || STOP.has(w)) continue;
+    if (/^[وف]ال.{3,}$/u.test(w)) w = w.slice(1);
+    if (/^و(?:كم|بكم|سعر|خصم|دفع)$/u.test(w)) w = w.slice(1);
+    w = aliases.get(w) || aliases.get(bare(w)) || bare(w);
+    if (w && !STOP.has(w) && !STOP.has('ال'+w)) result.add(w);
+  }
+  return result;
+}
+const id = (kind,key) => kind+'-'+createHash('sha256').update(key).digest('hex').slice(0,24);
+const bounded = (s,max) => typeof s === 'string' ? s.trim().slice(0,max) : '';
+function urlOf(s) {
+  try { return supportUrl(s); } catch { return undefined; }
+}
+function chunks(text) {
+  if (text.length <= MAX_CHUNK) return [text];
+  const parts = [];
+  let remaining = text;
+  while(remaining.length > MAX_CHUNK) {
+    const span = remaining.slice(0,MAX_CHUNK);
+    const boundary = Math.max(span.lastIndexOf('\n'),span.lastIndexOf('. '),span.lastIndexOf(' '));
+    const split = boundary >= MAX_CHUNK / 2 ? boundary + 1 : MAX_CHUNK;
+    parts.push(remaining.slice(0,split).trim());
+    remaining = remaining.slice(split).trimStart();
+  }
+  if(remaining.trim()) parts.push(remaining.trim());
+  return parts;
+}
+function documents(rules,sources) {
+  const docs = [];
+  for(const r of (Array.isArray(rules)?rules:[]).slice(0,MAX_RULES)) {
+    const title = bounded(r?.keyword,120);
+    const text = bounded(r?.answer,1800);
+    if(!title || !text || r.enabled === false || r.approved === false) continue;
+    const question = bounded(r.question,180);
+    const aliases = (Array.isArray(r.aliases)?r.aliases:[]).slice(0,12).map(a=>bounded(a,120)).filter(Boolean);
+    const urlMatch=text.match(/https:\/\/[^\s<>"']+/u);
+    const url=urlMatch && urlOf(urlMatch[0].replace(/[.,،؛؟!)]$/u,''));
+    docs.push({id:id('faq',normalize(title)),title,text,...(url?{url}:{}),kind:'faq',keys:[title,question,...aliases]});
+  }
+  for(const s of (Array.isArray(sources)?sources:[]).slice(0,MAX_SOURCES)) {
+    if(s?.approved !== true) continue;
+    const title=bounded(s.title,140);
+    const full=bounded(s.text,4500);
+    const url=urlOf(s.url);
+    if(!title || !full || !url) continue;
+    for(const text of chunks(full)) docs.push({id:id('help',url+'\n'+text),title,text,url,kind:'help',keys:[title,bounded(s.keywords,240)]});
+  }
+  return docs.map(d=>({...d,index:tokenize(d.keys.join(' ')),body:tokenize(d.text),phrases:d.keys.map(normalize).filter(Boolean)}));
+}
+const FOLLOW = /(?:^| )(?:طيب|تمام|وكمان|وكذا|يعني|وكذاك|وماذا|وهل|وكم|وبكم|وهذا|وهذه|وذا|ذاك|هذي|تدعمها|يدعمها|فيها|فيه|ها|معها|الثاني|الثانيه|الثالث|الثالثه|الاول|الاولي|same|also|what about)(?: |$)/u;
+const REF = /(?:^| )(?:تدعمها|يدعمها|فيها|فيه|ها|معها|الثاني|الثانيه|الثالث|الثالثه|الاول|الاولي|same)(?: |$)/u;
+const GENERIC = new Set(['سعر','اشترك','اشتراك','باقه','حساب','دفع','مستخدم','سنوي','شهري','خصم'].map(w=>aliases.get(normalize(w))||normalize(w)));
+function followContext(text,query,history) {
+  const n=normalize(text);
+  // Bare greetings/thanks and turns with unrelated fresh content never inherit context.
+  if(!FOLLOW.test(n) || query.size>5 || (!REF.test(n) && [...query].some(w=>!GENERIC.has(w)))) return new Set();
+  const userTurns = (Array.isArray(history)?history:[]).slice(-8).filter(t=>t?.role==='user' && typeof t.text==='string');
+  for(let i=userTurns.length-1;i>=0;i--) {
+    const previous=tokenize(userTurns[i].text.slice(0,MAX_QUERY));
+    if(previous.size && (!FOLLOW.test(normalize(userTurns[i].text)) || [...previous].some(w=>!GENERIC.has(w)))) return previous;
+  }
+  return new Set();
+}
+function retrieveKnowledge({text,history=[],rules=[],sources=[],limit=MAX_HITS}={}) {
+  if(typeof text!=='string' || !text.trim() || text.length>MAX_QUERY) return [];
+  const max=Number.isSafeInteger(limit)?Math.max(0,Math.min(limit,MAX_HITS)):MAX_HITS;
+  if(!max) return [];
+  const query=tokenize(text);
+  const context=followContext(text,query,history);
+  if(!query.size && !context.size) return [];
+  const n=normalize(text);
+  const docs=documents(rules,sources);
+  const freq=new Map();
+  for(const d of docs) for(const t of new Set([...d.index,...d.body])) freq.set(t,(freq.get(t)||0)+1);
+  const weight=t=>1+Math.log((docs.length+1)/((freq.get(t)||0)+1));
+  const ranked=[];
+  for(const d of docs) {
+    const exact=d.phrases.includes(n);
+    const terms=[...query].filter(t=>d.index.has(t)||d.body.has(t));
+    const ctx=[...context].filter(t=>d.index.has(t)||d.body.has(t));
+    const indexed=terms.filter(t=>d.index.has(t));
+    const contextualIndex=ctx.some(t=>d.index.has(t));
+    if(!exact) {
+      if(!terms.length && !contextualIndex) continue;
+      if(terms.length===1 && !indexed.length && !contextualIndex) continue;
+      // Reject weak generic-only matches on unrelated multi-topic turns.
+      if(query.size>=2 && terms.length===1 && GENERIC.has(terms[0]) && [...query].some(t=>!GENERIC.has(t)) && !contextualIndex) continue;
+    }
+    const score=(exact?20:0)+terms.reduce((s,t)=>s+weight(t)*(d.index.has(t)?3:1),0)
+      + ctx.reduce((s,t)=>s+weight(t)*(d.index.has(t)?1.6:.5),0)
+      + (d.kind==='faq'?1:0);
+    if(score>0) ranked.push({id:d.id,title:d.title,text:d.text,...(d.url?{url:d.url}:{}),score:Math.round(score*1000)/1000});
+  }
+  ranked.sort((a,b)=>b.score-a.score || a.id.localeCompare(b.id,'en'));
+  const seen=new Set();
+  return ranked.filter(d=>{if(seen.has(d.id))return false;seen.add(d.id);return true;}).slice(0,max);
+}
+
+module.exports = {retrieveKnowledge};

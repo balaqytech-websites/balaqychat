@@ -243,6 +243,10 @@ function createAssistant({env = process.env, clock = Date.now, doFetch = fetch} 
     });
     return true;
   }
-  return {respond,handle};
+  async function getApprovedSources() {
+    try { return check(await cfg.get()).sources.filter(s=>s.approved); }
+    catch { return []; }
+  }
+  return {respond,handle,getApprovedSources};
 }
 module.exports = {createAssistant,passages,redact,supportUrl,jsonFile};
