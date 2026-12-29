@@ -22,7 +22,7 @@ const disclosedLimit=/\d+\s*(?:فرع|فروع|مستخدم|موظف|user|branch
 const actionClaim=/(?:^|[.!،؛\n]\s*)(?:تم|لقد تم)\s+(?:الحجز|الدفع|التحويل|خصم|اعتماد|ارسال|حفظ|شراء|حذف|انشاء|تفعيل|تسجيل)|(?:حجزت|دفعت|حولت|خصمت|اعتمدت|حذفت|ارسلت|سجلت)\s+(?:لك|العميل|المبلغ|الطلب|الحساب)|(?:i have|i've|successfully)\s+(?:booked|paid|transferred|approved|deleted|sent|charged)/iu;
 const privateLeak=/\b(?:sk-[\w-]{8,}|AIza[\w-]{15,}|bearer\s+[\w.-]{8,}|123456)\b/iu;
 const askSecret=/(?:ارسل|اعطني|زودني|ادخل|شارك|ابعث|send|provide|share|enter)\s+(?:لي\s+)?(?:كلمه مرور|كلمه السر|رمز التحقق|otp|password|api key|رقم البطاقه|credit card)/iu;
-const onlySafeUrls=new Set(['https://wathik.com','https://wathik.com/','https://wathik.com/faq','https://wathik.com/faq/','https://wathik.com/demo','https://wathik.com/demo/','https://wa.me/'+CONTACT,'https://wa.me/'+CONTACT+'/']);
+const onlySafeUrls=new Set(['https://wathik.com','https://wathik.com/','https://wathik.com/faq','https://wathik.com/faq/','https://wathik.com/demo','https://wathik.com/demo/','https://demo.wathik.com/login','https://wathik.com/help/','https://wathik.com/help','https://wathik.com/solutions/travel-umrah','https://wathik.com/solutions/service-companies','https://wa.me/'+CONTACT,'https://wa.me/'+CONTACT+'/']);
 function allowedLinks(rules,sources){
   const urls=new Set(onlySafeUrls);
   for(const source of [...(rules||[]).filter(r=>r?.approved!==false&&r?.enabled!==false),...(sources||[]).filter(s=>s?.approved===true)]){
