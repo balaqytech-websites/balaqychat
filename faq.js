@@ -52,6 +52,8 @@ document.addEventListener('DOMContentLoaded', () => {
       'الطلبات المستخدمة اليوم: '+n(v.usedToday)+' / '+n(v.dailyLimit)+' · الطلبات الجارية: '+n(v.active);
     const cost=$('faq-agent-cost');
     if(cost){cost.hidden=!doc.agentV3;cost.textContent=doc.agentV3?'Tokens مُبلّغ عنها اليوم: '+n(v.inputTokensToday)+' إدخال / '+n(v.outputTokensToday)+' إخراج · تقدير الجزء المقاس: '+(Number.isFinite(v.estimatedGenerationUsd)?'$'+v.estimatedGenerationUsd.toFixed(4):'غير متاح')+(v.unmeasuredAttemptsToday?' · طلبات غير مقاسة: '+n(v.unmeasuredAttemptsToday):''):'';}
+    const retrieval=$('faq-agent-retrieval'), r=v.retrieval;
+    if(retrieval){retrieval.hidden=!doc.agentV3||!r;retrieval.textContent=!r?'':r.embeddingEnabled?('البحث الدلالي: '+(r.indexReady?'الفهرس جاهز':'بانتظار الفهرس')+' · طلبات اليوم: '+n(r.usedToday)+' / '+n(r.dailyLimit)+' · أخطاء: '+n(r.embeddingFailures)):'البحث الدلالي متوقف؛ البحث النصي متاح.';}
     $('faq-agent-v2-outcomes').textContent='إجابات: '+n(v.counters?.answer||0)+' · استيضاحات: '+n(v.counters?.clarify||0)+' · إحالات: '+n(v.counters?.handoff||0)+' · محادثات متوقفة: '+n(v.conversation?.pausedChats);
     const labels={grounded_answer:'إجابة مبنية على مصدر معتمد',grounded:'إجابة من مصدر معتمد',greeting:'تحية',sales_needs:'استيضاح الاحتياج',no_evidence:'لا يوجد مصدر كافٍ',budget_exhausted:'انتهت ميزانية اليوم',model_unavailable:'المزود غير متاح',invalid_output:'مخرجات غير صالحة',sensitive_input:'محتوى حساس',circuit_open:'المزود متوقف احتياطياً',human_requested:'طلب موظف',model_handoff:'إحالة لموظف',unsupported_answer:'رفض إجابة غير موثقة',model_clarification:'طلب توضيح',timeout:'انتهت مهلة الاتصال'};
     const latest=Array.isArray(v.recentReasons)?v.recentReasons.at(-1):null;
