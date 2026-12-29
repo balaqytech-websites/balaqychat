@@ -155,3 +155,52 @@ test('unlabeled or injected comparative prices do not pass as grounded',async()=
   assert.equal(r.reason,'evidence_fallback');assert.equal(r.text,source.text);
  }
 });
+
+const limitSource={id:'faq:limits',title:'عدد الفروع والمستخدمين',text:'في بيانات الاختبار: باقة البداية فرع واحد ومستخدمان؛ باقة الفريق فرعان وخمسة مستخدمين.',score:5};
+const travelSource={id:'faq:travel',title:'خدمات مكاتب السفريات',text:'في بيانات الاختبار: يمكن تسجيل بيانات خدمات السفر ومتابعة الطلبات من لوحة المكتب.',score:5};
+test('exact relevant FAQ fallback covers branch limits and travel industry questions',async()=>{
+ for(const [text,e] of [['عندكم فروع؟',limitSource],['كم موظف فيها؟',limitSource],['مكاتب السفريات',travelSource]]){
+  const f=fixture({}, {evidence:[e],fail:'timeout'});
+  const r=await f.agent.answer({text});
+  assert.equal(r.kind,'answer');assert.equal(r.reason,'evidence_fallback');assert.equal(r.text,e.text);
+ }
+});
+test('grounded Arabic word counts and common numeric paraphrase are accepted',async()=>{
+ const modelAnswer='باقة البداية تدعم فرع واحد و2 مستخدمين؛ باقة الفريق تدعم فرعين و5 مستخدمين.';
+ const f=fixture({kind:'answer',text:modelAnswer,sourceIds:[limitSource.id]}, {evidence:[limitSource]});
+ const r=await f.agent.answer({text:'كم عدد الفروع والمستخدمين؟'});
+ assert.equal(r.reason,'grounded_answer');assert.equal(r.text,modelAnswer);
+});
+test('wrong or swapped written and numeric limits are rejected, exact evidence remains',async()=>{
+ for(const text of ['باقة البداية تدعم خمسة مستخدمين؛ باقة الفريق تدعم مستخدمان.','باقة الفريق تدعم 5 فروع و2 مستخدمين.']){
+  const f=fixture({kind:'answer',text,sourceIds:[limitSource.id]}, {evidence:[limitSource]});
+  const r=await f.agent.answer({text:'كم عدد الفروع والمستخدمين؟'});
+  assert.equal(r.reason,'evidence_fallback');assert.equal(r.text,limitSource.text);
+ }
+});
+test('follow-up pronoun with one known plan quotes that plan only; ambiguous pronoun asks',async()=>{
+ const f=fixture({}, {evidence:[limitSource],fail:'timeout'});
+ const r=await f.agent.answer({text:'وكم موظف فيها؟',history:[{role:'user',text:'باقة الفريق كم سعرها؟'},{role:'assistant',text:'باقة الفريق 200 ريال سنوياً.'}]});
+ assert.equal(r.reason,'evidence_fallback');assert.match(r.text,/باقة الفريق/);assert.doesNotMatch(r.text,/البداية/);
+ const ambiguous=await f.agent.answer({text:'وكم موظف فيها؟',history:[{role:'user',text:'أسعار الباقات'},{role:'assistant',text:'باقة البداية 100 ريال وباقة الفريق 200 ريال.'}]});
+ assert.equal(ambiguous.kind,'clarify');assert.match(ambiguous.text,/أي باقة/);
+});
+test('ordinal price follow-up resolves only prior plan, never wrong sibling',async()=>{
+ const source={id:'faq:prices',title:'أسعار الباقات',text:'باقة البداية 100 ريال سنوياً وباقة الفريق 200 ريال سنوياً.',score:5};
+ const f=fixture({kind:'answer',text:'باقة البداية 100 ريال سنوياً.',sourceIds:[source.id]},{evidence:[source]});
+ const r=await f.agent.answer({text:'والثانية كم؟',history:[{role:'user',text:'أسعار الباقات'},{role:'assistant',text:source.text}]});
+ assert.equal(r.reason,'evidence_fallback');assert.match(r.text,/200 ريال/);assert.doesNotMatch(r.text,/100 ريال|البداية/);
+});
+test('unrelated procedural or conflicting context never returns exact FAQ fallback',async()=>{
+ for(const [text,es] of [
+  ['كيف أضيف فرع؟',[limitSource]],
+  ['كم موظف فيها؟',[travelSource]],
+  ['مكاتب السفريات',[travelSource,{...travelSource,id:'faq:conflicting',text:'لا يدعم خدمات السفر.'}]],
+  ['كم عدد الفروع؟',[limitSource,{...limitSource,id:'faq:changed-limits',text:'باقة البداية خمسة فروع.'}]],
+  ['استيراد بيانات السفريات',[travelSource]],
+ ]) {
+   const f=fixture({}, {evidence:es,fail:'timeout'});
+   const r=await f.agent.answer({text});
+   assert.equal(r.kind,'handoff');assert.equal(r.reason,'timeout');
+ }
+});

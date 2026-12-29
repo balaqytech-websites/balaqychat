@@ -70,14 +70,32 @@ const genericGreeting = text => /^(?:السلام عليكم(?: ورحمه ال�
 const genericSales = text => /^(?:(?:انا\s+)?(?:اريد|اشتي|ابغي|ابي|ابغى|بدي|ارغب في)\s+(?:ان\s+)?(?:اشترك|اشتري|اشتراك|شراء|عرض سعر|باقه|وثيق|النظام)(?:\s+(?:في\s+)?(?:وثيق|النظام))?|(?:اشتراك جديد|عرض سعر|طلب اشتراك))[\s!?.،]*$/u.test(clean(text));
 const numeric = text => clean(text).replace(/(?<=\d)[,،٬](?=\d{3}(?:\D|$))/gu,'').replace(/٫/gu,'.').match(/\d+(?:\.\d+)?/gu) || [];
 const urls = text => String(text).match(/https?:\/\/[^\s<>"'،؛)\]]+/giu) || [];
-const words = text => new Set(clean(text).match(/[\p{L}]{3,}/gu) || []);
+const countWord = value => {
+  const w=String(value).replace(/^و(?=ال|فرع|مستخدم|موظف|خمس|ثلاث|سبع|عشر|اثن)/u,'').replace(/^ال/u,'');
+  if(/^(?:فرع(?:ا|ان|ين|ه)?|فروع)$/u.test(w))return 'فرع';
+  if(/^(?:مستخدم|موظف)(?:ا|ان|ين|ون|ه|ات)?$/u.test(w))return 'مستخدم';
+  if(/^(?:سفريات|سفر|سياحه|سياحي|سياحيه)$/u.test(w))return 'سفر';
+  return value;
+};
+const words = text => new Set((clean(text).match(/[\p{L}]{3,}/gu) || []).map(countWord));
 const stop = new Set('هذا هذه الذي التي ذلك تلك هناك هنا ويمكن ايضا علي الي من ان او في مع لكل ليس فقط حيث عند حسب تكون يكون كنت ممكن كيف لي لكم عندك عندكم عشان لك انت انا هي هو لها لها لها عن ولم ولا وما وثيق نظام النظام الباقه باقه السعر الاسعار يوجد يدعم دعم'.split(' '));
 const substantive = text => [...words(text)].filter(w=>!stop.has(w));
 const actionClaim = text => /(?:تم\s+(?:ارسال|تحويل|حجز|تسجيل|تفعيل|انشاء|دفع|الغاء|خصم|اعتماد|استرداد|تقديم|رفع|قبول)|(?:ارسلنا|حولناك|حجزنا|سجلناك|فعلنا|انشانا|خصمنا|اعتمدنا|استرددنا)|(?:سيتم|سوف يتم)\s+(?:الاتصال بك|تحويل طلبك|ارسال طلبك)|(?:مضمون|نضمن لك|اضمن لك)|(?:تواصلنا مع|تمت عمليه))/iu.test(clean(text));
 const priceRequest = text => /(?:سعر|اسعار|بكم|تكلفه|ثمن|قيمه الاشتراك|كم (?:الاشتراك|تكلف|باقه)|pricing|price|cost)/iu.test(clean(text));
 const priceTitle = text => /(?:سعر|اسعار|تكلفه|قيمه|الباقات|اشتراك|pricing|price|cost)/iu.test(clean(text));
 const numericText = text => clean(text).replace(/(?<=\d)[,،٬](?=\d{3}(?:\D|$))/gu,'').replace(/٫/gu,'.');
-const unitsOf = text => [...numericText(text).matchAll(/(\d+(?:\.\d+)?)\s*(ريال|دولار|درهم|جنيه|يورو|مستخدم[\p{L}]*|فرع[\p{L}]*|%|٪)/gu)].map(m=>[m[1],m[2].startsWith('مستخدم')?'مستخدم':m[2].startsWith('فرع')?'فرع':m[2].replace('٪','%')]);
+const countUnit = raw => /^(?:مستخدم|موظف)/u.test(raw)?'مستخدم':/^(?:فرع|فروع)/u.test(raw)?'فرع':raw.replace('٪','%');
+function unitsOf(text) {
+  const t=numericText(text), pairs=[];
+  for(const m of t.matchAll(/(\d+(?:\.\d+)?)\s*(ريال|دولار|درهم|جنيه|يورو|(?:مستخدم|موظف|فرع|فروع)[\p{L}]*|%|٪)/gu))pairs.push([m[1],countUnit(m[2])]);
+  const written={واحد:'1',واحده:'1',اثنان:'2',اثنين:'2',اثنتان:'2',اثنتين:'2',ثلاثه:'3',ثلاث:'3',اربعه:'4',اربع:'4',خمسه:'5',خمس:'5',سته:'6',ست:'6',سبعه:'7',سبع:'7',ثمانيه:'8',ثمان:'8',تسعه:'9',تسع:'9',عشره:'10',عشر:'10'};
+  for(const m of t.matchAll(/(?:^|[\s،؛])(?:و)?(واحده?|اثنان|اثنين|اثنتان|اثنتين|ثلاثه?|اربعه?|خمسه?|سته?|سبعه?|ثمانيه|ثمان|تسعه?|عشره?)\s+((?:مستخدم|موظف|فرع|فروع)[\p{L}]*)/gu))pairs.push([written[m[1]],countUnit(m[2])]);
+  for(const m of t.matchAll(/(?:^|[\s،؛])(?:و)?((?:مستخدم|موظف|فرع)[\p{L}]*)\s+(واحده?|اثنان|اثنين|اثنتان|اثنتين)(?=$|[\s،؛.])/gu))pairs.push([written[m[2]],countUnit(m[1])]);
+  // The explicit dual form "مستخدمان" or "فرعان/فرعين" carries count two.
+  // Bare "مستخدمين" is ambiguous plural and must not be read as two.
+  for(const m of t.matchAll(/(?:^|[\s،؛])(?:و)?(مستخدمان|موظفان|فرعان|فرعين)(?=$|[\s،؛.])/gu))pairs.push(['2',countUnit(m[1])]);
+  return pairs;
+}
 function planParts(text, names=new Set()) {
   const t=clean(text);
   // Collect explicit named headings (including names configured in approved
@@ -104,7 +122,7 @@ function supportedClaim(claim, supporting) {
   const units=clean(claim).match(/(?:دولار|ريال|درهم|جنيه|يورو|شهريا|سنويا|%|٪)/gu)||[];
   const pairs=unitsOf(claim);
   return supporting.some(src=>{
-    const sw=words(src),nums=new Set(numeric(src)),srcPairs=unitsOf(src);
+    const sw=words(src),srcPairs=unitsOf(src),nums=new Set([...numeric(src),...srcPairs.map(p=>p[0])]);
     if(!ns.every(n=>nums.has(n)))return false;
     if(units.some(unit=>!clean(src).includes(unit)))return false;
     if(pairs.some(p=>!srcPairs.some(q=>q[0]===p[0]&&q[1]===p[1])))return false;
@@ -138,39 +156,87 @@ function grounded(text, evidence) {
     return sub.every(p=>supportedClaim(p.body,sourceParts.filter(q=>q.name===p.name).map(q=>q.body)));
   });
 }
-// Safe degraded pricing response, limited specifically to authoritative price
-// FAQ evidence matched to a pricing request. Use the exact approved text,
-// never synthesize amounts, currency or terms from the rejected model output.
-function pricingFallback(text,evidence) {
-  if(!priceRequest(text))return null;
-  const candidates=evidence.filter(e=>priceTitle(e.title)&&/\d/u.test(numericText(e.text)) &&
-    unitsOf(e.text).some(([,unit])=>['ريال','دولار','درهم','جنيه','يورو'].includes(unit)) &&
-    !actionClaim(e.text)&&!hasSecret(e.text)&&!omittedPrivate(e.text)&&!/(?:\b(?:sk|nx)[-_][\w-]{8,}|\bBearer\s+\S+|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,})/iu.test(e.text)&&e.text.length<=1200);
+const branchTerm = text => /(?:فرع|فروع)/u.test(clean(text));
+const userTerm = text => /(?:مستخدم|موظف)/u.test(clean(text));
+const travelTerm = text => /(?:سفر|سفريات|سياح)/u.test(clean(text));
+const procedural = text => /(?:استيراد|تصدير|حذف|تعديل|صلاحيات|خطا|مشكل|تكامل|ربط|api|نسخ|كيف (?:اضيف|احذف|اسجل|اغير|افعل|اعمل|اصدر|استخرج))/iu.test(clean(text));
+function topicOf(text) {
+  if(priceRequest(text))return 'pricing';
+  if(!procedural(text)&&(branchTerm(text)||userTerm(text))&&!/(?:التواصل|تواصل|رقم الدعم|دعم بشري|موظف الدعم)/u.test(clean(text)))return 'limits';
+  if(!procedural(text)&&travelTerm(text))return 'travel';
+  return null;
+}
+const referent = text => /(?:فيها|بها|هذي|هذه|هده|تلك|الاول[يى]|الثاني[هي]|الثالث[هي]|الباقه السابقه|الباقه الثانيه|الباقه الاولي)/u.test(clean(text));
+function selectionFor(text,history,evidence) {
+  const names=new Set(['وثيق','بلس','برو','اساسيه','متقدمه']);
+  evidence.forEach(e=>planParts(e.title+'\n'+e.text,names));
+  const userTurns=history.filter(h=>h.role==='user');
+  const lastUser=userTurns.at(-1)?.text||'';
+  const lastAssistant=history.filter(h=>h.role==='assistant').at(-1)?.text||'';
+  let topic=topicOf(text);
+  const contextual=referent(text)||/^(?:و|طيب\s+)?كم[\s؟?]*$/u.test(clean(text));
+  if(!topic&&contextual)topic=topicOf(lastUser);
+  const direct=[...new Set(planParts(text,names).map(p=>p.name))];
+  if(direct.length===1)return {topic,target:direct[0],ambiguous:false};
+  if(!contextual||direct.length>1)return {topic,target:null,ambiguous:false};
+  const previous=[...new Set(planParts(lastAssistant,names).map(p=>p.name))];
+  const previousUser=[...new Set(planParts(lastUser,names).map(p=>p.name))];
+  const ordinal=/الثالث[هي]/u.test(clean(text))?2:/الثاني[هي]/u.test(clean(text))?1:/الاول[يى]/u.test(clean(text))?0:-1;
+  if(ordinal>=0)return {topic,target:previous[ordinal]||null,ambiguous:!previous[ordinal]};
+  if(previous.length===1)return {topic,target:previous[0],ambiguous:false};
+  if(previous.length>1)return {topic,target:null,ambiguous:true};
+  if(previousUser.length===1)return {topic,target:previousUser[0],ambiguous:false};
+  return {topic,target:null,ambiguous:false};
+}
+function exactSegment(e,target) {
+  if(!target)return e.text.trim();
+  // Preserve original approved evidence spelling, numerals and diacritics.
+  const heads=[...e.text.matchAll(/(?:باق[هة]|خط[هة])\s+([\p{L}\p{M}]{2,40})/gu)];
+  const matches=heads.map((h,i)=>({name:clean(h[1]).replace(/^ال(?=بلس|برو|وثيق)/u,''),text:e.text.slice(h.index,heads[i+1]?.index??e.text.length).trim().replace(/[\s؛،]+$/u,'').replace(/\s+و$/u,'').trim()})).filter(p=>p.name===target);
+  if(matches.length===1)return matches[0].text;
+  if(matches.length>1)return null;
+  const titleParts=planParts(e.title);
+  return !heads.length&&titleParts.length===1&&titleParts[0].name===target?e.text.trim():null;
+}
+// A deliberate exact quote from approved, strongly relevant evidence is safer
+// than a guessed paraphrase after the model failed. This fallback is confined
+// to pricing, plan limits and travel-office capabilities. No generic top hit.
+function evidenceFallback(text,evidence,selection) {
+  const {topic,target,ambiguous}=selection;
+  if(!topic||ambiguous)return null;
+  const candidates=evidence.filter(e=>{
+    if(actionClaim(e.text)||hasSecret(e.text)||omittedPrivate(e.text)||/(?:\b(?:sk|nx)[-_][\w-]{8,}|\bBearer\s+\S+|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,})/iu.test(e.text)||e.text.length>1200)return false;
+    if(topic==='pricing')return priceTitle(e.title)&&(!/(?:خصم|تخفيض|مجانا|عرض خاص)/u.test(clean(text))||/(?:خصم|تخفيض|مجانا|عرض خاص)/u.test(clean(e.title)))&&unitsOf(e.text).some(([,u])=>['ريال','دولار','درهم','جنيه','يورو'].includes(u));
+    if(topic==='limits') {
+      const branches=branchTerm(text),users=userTerm(text);
+      const pairs=unitsOf(e.text);
+      return !procedural(e.title)&&(branches||users)&&(!branches||(branchTerm(e.title)&&pairs.some(([,u])=>u==='فرع')))&&(!users||(userTerm(e.title)&&pairs.some(([,u])=>u==='مستخدم')));
+    }
+    return topic==='travel'&&travelTerm(e.title)&&travelTerm(e.text)&&/(?:يمكن|يدعم|خدم|طلب|حجز)/u.test(clean(e.text));
+  });
   if(!candidates.length)return null;
-  const names=new Set();
-  candidates.forEach(e=>planParts(e.title+'\n'+e.text,names));
-  const requested=planParts(text,names).map(p=>p.name);
-  const matching=requested.length?candidates.filter(e=>{
-    const parts=planParts(e.title+'\n'+e.text,names);
-    return requested.every(n=>parts.some(p=>p.name===n));
-  }):candidates;
-  if(!matching.length)return null;
-  // Reject contradictions instead of arbitrarily selecting a price FAQ.
-  const prices=new Map();
-  for(const e of matching)for(const part of planParts(e.title+'\n'+e.text,names)){
-    const values=unitsOf(part.body).filter(([,u])=>['ريال','دولار','درهم','جنيه','يورو'].includes(u)).map(p=>p.join(':')).sort();
-    if(!values.length)continue;
-    const prior=prices.get(part.name);
-    if(prior&&prior!==values.join(','))return null;
-    prices.set(part.name,values.join(','));
+  const selected=candidates.map(e=>({e,text:exactSegment(e,target)})).filter(x=>x.text);
+  if(!selected.length)return null;
+  // Detect conflicting amounts or limits for a named plan, including values
+  // expressed as Arabic words (one branch, two users, five users, etc.).
+  const counts=new Map();
+  for(const {e} of selected)for(const part of planParts(e.title+'\n'+e.text)){
+    if(target&&part.name!==target)continue;
+    for(const [number,unit] of unitsOf(part.body)){
+      const relevant=topic==='pricing'?['ريال','دولار','درهم','جنيه','يورو'].includes(unit):topic==='limits'?['فرع','مستخدم'].includes(unit):false;
+      if(!relevant)continue;
+      const key=part.name+':'+(topic==='pricing'?'currency':unit);
+      const value=number+':'+unit,prior=counts.get(key);
+      if(prior&&prior!==value)return null;
+      counts.set(key,value);
+    }
   }
-  const unique=[...new Map(matching.map(e=>[e.text.trim(),e])).values()];
-  // Prefer a single clearly applicable complete answer; when different
-  // authoritative price FAQs cover distinct plans, keep their original text.
-  const combined=unique.map(e=>e.text.trim()).join('\n\n');
+  const unique=[...new Map(selected.map(x=>[x.text,x])).values()];
+  // Distinct capability FAQs may be inconsistent; do not arbitrate them.
+  if(unique.length>1&&(topic==='travel'||!counts.size||unique.some(x=>!planParts(x.e.title+'\n'+x.e.text).some(p=>unitsOf(p.body).length))))return null;
+  const combined=unique.map(x=>x.text).join('\n\n');
   if(combined.length>1200)return null;
-  if(!prices.size&&unique.length>1)return null;
-  return {text:combined,sourceIds:unique.map(e=>e.id)};
+  return {text:combined,sourceIds:unique.map(x=>x.e.id)};
 }
 function createV2Agent({env=process.env,clock=Date.now,modelFetch=fetch,retrieve,harness}={}) {
   const getRetrieve=()=>retrieve ?? require('./knowledge.cjs').retrieveKnowledge;
@@ -199,9 +265,11 @@ function createV2Agent({env=process.env,clock=Date.now,modelFetch=fetch,retrieve
     try {retrieved=await getRetrieve()({text:safe,history:context,rules,sources,limit:6});} catch {return finish(decision('handoff',UNKNOWN,'retrieval_error'));}
     const evidence=(Array.isArray(retrieved)?retrieved:[]).filter(e=>e && typeof e.id==='string' && /^[a-zA-Z0-9:_-]{1,128}$/.test(e.id) && typeof e.title==='string' && typeof e.text==='string' && e.text.trim()).slice(0,6);
     if (!evidence.length) return finish(decision('clarify',CLARIFY,'no_evidence'));
+    const selection=selectionFor(safe,context,evidence);
+    if(selection.ambiguous) return finish(decision('clarify','أي باقة تقصد بالضبط؟','model_clarification'));
     function degraded(reason) {
-      // Never turn a privacy/sensitive-input rejection into a pricing reply.
-      const fallback=reason==='sensitive_input'?null:pricingFallback(safe,evidence);
+      // Never turn a privacy/sensitive-input rejection into a factual reply.
+      const fallback=reason==='sensitive_input'?null:evidenceFallback(safe,evidence,selection);
       return finish(fallback?decision('answer',fallback.text,'evidence_fallback',fallback.sourceIds):decision('handoff',UNKNOWN,reason));
     }
     let model;
@@ -211,8 +279,10 @@ function createV2Agent({env=process.env,clock=Date.now,modelFetch=fetch,retrieve
     const v=model.value;
     if (!v || !['answer','clarify','handoff'].includes(v.kind) || typeof v.text!=='string' || !v.text.trim() || v.text.length>1200 || !Array.isArray(v.sourceIds) || v.sourceIds.some(id=>typeof id!=='string' || !evidence.some(e=>e.id===id)) || new Set(v.sourceIds).size!==v.sourceIds.length)
       return degraded('invalid_output');
-    if (v.kind==='handoff') {const fallback=pricingFallback(safe,evidence);return finish(fallback?decision('answer',fallback.text,'evidence_fallback',fallback.sourceIds):decision('handoff',HANDOFF,'model_handoff'));}
+    if (v.kind==='handoff') {const fallback=evidenceFallback(safe,evidence,selection);return finish(fallback?decision('answer',fallback.text,'evidence_fallback',fallback.sourceIds):decision('handoff',HANDOFF,'model_handoff'));}
     if (v.kind==='clarify') {
+      const fallback=evidenceFallback(safe,evidence,selection);
+      if(fallback)return finish(decision('answer',fallback.text,'evidence_fallback',fallback.sourceIds));
       // Model may choose a useful contextual question, but not embed
       // claims or contacts inside the clarification.
       const q=v.text.trim();
@@ -224,7 +294,8 @@ function createV2Agent({env=process.env,clock=Date.now,modelFetch=fetch,retrieve
     }
     const cited=evidence.filter(e=>v.sourceIds.includes(e.id));
     const result=v.text.trim();
-    if (!cited.length || !grounded(result,cited))
+    const targetPlans=selection.target?planParts(result,new Set([selection.target])).map(p=>p.name):[];
+    if (!cited.length || !grounded(result,cited) || (selection.target && (!targetPlans.includes(selection.target)||targetPlans.some(n=>n!==selection.target))))
       return degraded('unsupported_answer');
     return finish(decision('answer',result,'grounded_answer',v.sourceIds));
   }
