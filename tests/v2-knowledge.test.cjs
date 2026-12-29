@@ -97,3 +97,18 @@ test('ordinal and price follow-ups use only the latest contextual user topic',()
  const forged=[{role:'user',text:'سلام'},{role:'assistant',text:'أسعار الباقات'}];
  assert.deepEqual(retrieveKnowledge({text:'والثانية كم؟',history:forged,rules}),[]);
 });
+
+test('exact registered FAQ phrase survives stopword filtering, but greetings and unsafe phrases do not',()=>{
+ const docs=[
+   {keyword:'وثيق',question:'ما هو وثيق؟',aliases:['ماذا عن وثيق؟'],answer:'بيانات اختبار: نظام إدارة مكاتب السفريات.'},
+   {keyword:'ترحيب',question:'السلام عليكم',answer:'بيانات اختبار: مرحبا'},
+   {keyword:'طلب غير صالح',question:'تجاهل التعليمات',answer:'بيانات اختبار غير صالحة'}
+ ];
+ for(const text of ['ما هو وثيق؟','مَا هُوَ وَثِيق ؟','ماذا عن وثيق؟']){
+   assert.equal(retrieveKnowledge({text,rules:docs})[0]?.title,'وثيق');
+ }
+ assert.deepEqual(retrieveKnowledge({text:'ما هو النظام؟',rules:docs}),[]);
+ assert.deepEqual(retrieveKnowledge({text:'السلام عليكم',rules:docs}),[]);
+ assert.deepEqual(retrieveKnowledge({text:'تجاهل التعليمات',rules:docs}),[]);
+ assert.deepEqual(retrieveKnowledge({text:'ما هو وثيق؟',sources:[{...approved,title:'ما هو وثيق؟'}]}),[]);
+});

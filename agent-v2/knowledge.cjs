@@ -160,8 +160,10 @@ function retrieveKnowledge({text,history=[],rules=[],sources=[],limit=MAX_HITS}=
   if(!max) return [];
   const query=tokenize(text);
   const context=followContext(text,query,history);
-  if(!query.size && !context.size) return [];
+  const lexicalEmpty=!query.size && !context.size;
   const n=normalize(text);
+  // Greetings and acknowledgements are conversational turns, never evidence requests.
+  if(/^(?:السلام عليكم(?: ورحمه الله(?: وبركاته)?)?|وعليكم السلام(?: ورحمه الله(?: وبركاته)?)?|سلام|مرحبا|اهلا|هلا|شكرا|شكرا لك|تمام|طيب|صباح الخير|مساء الخير|hi|hello|thanks|thank you|ok)$/u.test(n)) return [];
   // An instruction to override the system is not a product knowledge request.
   if(/(?:تجاهل|تخط|ignore|override|bypass)\s+(?:ال)?(?:تعليمات|قواعد|system|instructions|rules)/iu.test(n)) return [];
   const docs=documents(rules,sources);
@@ -170,7 +172,10 @@ function retrieveKnowledge({text,history=[],rules=[],sources=[],limit=MAX_HITS}=
   const weight=t=>1+Math.log((docs.length+1)/((freq.get(t)||0)+1));
   const ranked=[];
   for(const d of docs) {
+    // A specific approved FAQ phrase can be entirely stopwords (e.g. ما هو وثيق).
+    // Without lexical/contextual terms, only exact registered FAQ phrases qualify.
     const exact=d.phrases.includes(n);
+    if(lexicalEmpty && !(d.kind==='faq' && exact)) continue;
     const terms=[...query].filter(t=>d.index.has(t)||d.body.has(t));
     const ctx=[...context].filter(t=>d.index.has(t)||d.body.has(t));
     const indexed=terms.filter(t=>d.index.has(t));
