@@ -4,6 +4,8 @@
 // are not authorities on factual claims; citations must resolve to this turn's
 // approved evidence. Neither this module nor its dependencies sends messages.
 const { redact } = require('../assistant.cjs');
+const { normalize } = require('../faq-match.cjs');
+const { createHash } = require('node:crypto');
 const CLARIFY = 'حياك الله! ممكن توضح لي أكثر إيش تحتاج في وثيق؟';
 const UNKNOWN = 'ما عندي معلومة معتمدة تكفي للإجابة بدقة. الأفضل تتواصل مع أحد موظفي الدعم للتأكد.';
 const HANDOFF = 'حاضر، تقدر تتواصل مع أحد موظفي الدعم. ما أقدر أعدك بتنفيذ طلب أو تأكيد عملية من هنا.';
@@ -31,6 +33,39 @@ const bounded = (text, n=600) => redact(String(text ?? '').slice(0,n))
   .trim();
 const hasSecret = text => /(?:كلمة\s*(?:المرور|سر)|رمز\s*(?:التحقق|الدخول)|رقم\s*(?:بطاق(?:ة|ه)|مدني)|(?:password|otp|verification code|credit card|access token|api key))\s*(?:هو|هي|is|[:=])\s*\S/iu.test(text);
 const explicitHuman = text => /(?:^|[\s،.])(?:(?:اريد|ابغي|ابغى|اشتي|بدي|اود|ممكن|خليني|حولي|حولني|وصلني|كلم|اكلم|اتكلم|اتواصل|التواصل|اتصال|تحدث|تكلم)\s*(?:مع\s*|ب\s*|الى\s*)?(?:الموظف|موظف|الدعم البشري|مندوب|شخص حقيقي|بشر)|(?:human|live agent|talk to support))(?:$|[\s؟?.!،])/iu.test(clean(text));
+const omittedPrivate = text => /\[private information omitted\]/iu.test(text);
+// Directly select a public staff contact from a specifically approved support
+// FAQ; do not treat every number in the knowledge base as the support number.
+// The same keyword-derived ID is used by the knowledge module.
+function approvedHandoff(rules) {
+  const contacts = new Map();
+  for (const r of (Array.isArray(rules)?rules:[]).slice(0,150)) {
+    if (!r || r.enabled===false || r.approved===false || typeof r.keyword!=='string' || typeof r.answer!=='string' || !r.keyword.trim()) continue;
+    const title=clean(r.keyword+' '+(r.question||''));
+    const answer=clean(r.answer);
+    // A support-contact question, not a question about adding users to the system.
+    if (!/(?:التواصل|تواصل|اتواصل|اتصال|اتصل|الحديث|تحدث|تكلم|اكلم|كلم|رقم|واتساب|whatsapp|contact|talk to)\s*(?:(?:مع|ب|الى|هاتف|واتساب|فريق|خدمه)\s*){0,3}(?:الموظف|موظف|الدعم(?: الفني)?|المبيعات|مندوب|خدمه العملاء|support|human|live agent)/iu.test(title)) continue;
+    if (!/(?:التواصل|تواصل|اتصل|اتصال|راسل|مراسل|واتساب|whatsapp|contact|call)/iu.test(answer) || /(?:التواصل|تواصل|اتصل|اتصال|راسل)\s*(?:مع|ب)?\s*(?:العميل|عميلك|الزبون|زبونك)/iu.test(answer)) continue;
+    const candidates=new Set();
+    // Only a literal, canonical WhatsApp contact URL or explicit international
+    // phone number. Never forward arbitrary links, tracking parameters or other
+    // text from an answer, even when the rule is approved.
+    for (const url of urls(answer)) {
+      const match=url.replace(/[.,؛؟!]$/u,'').match(/^https:\/\/wa\.me\/([1-9]\d{7,14})\/?$/u);
+      if (match) candidates.add(match[1]);
+    }
+    for (const match of answer.matchAll(/(?:^|[\s:(])\+([1-9]\d{7,14})(?=$|[\s،.;؟!،)])/gu)) candidates.add(match[1]);
+    if (candidates.size>1) return null;
+    if (candidates.size!==1) continue;
+    const number=[...candidates][0];
+    const id='faq-'+createHash('sha256').update(normalize(r.keyword.trim().slice(0,120))).digest('hex').slice(0,24);
+    const prior=contacts.get(number)||[];
+    contacts.set(number,[...new Set([...prior,id])]);
+  }
+  if (contacts.size!==1) return null; // conflicting approved contacts, not guesswork
+  const [number,ids]=contacts.entries().next().value;
+  return {text:'حاضر، تقدر تتواصل مع أحد موظفي الدعم مباشرة عبر الرقم المعتمد: +'+number+'.',sourceIds:ids.slice(0,6)};
+}
 const genericGreeting = text => /^(?:السلام عليكم(?: ورحمه الله(?: وبركاته)?)?|مرحبا|اهلا|هلا|صباح الخير|مساء الخير)[\s!?.،]*$/u.test(clean(text));
 const genericSales = text => /^(?:(?:انا\s+)?(?:اريد|اشتي|ابغي|ابي|ابغى|بدي|ارغب في)\s+(?:ان\s+)?(?:اشترك|اشتري|اشتراك|شراء|عرض سعر|باقه|وثيق|النظام)(?:\s+(?:في\s+)?(?:وثيق|النظام))?|(?:اشتراك جديد|عرض سعر|طلب اشتراك))[\s!?.،]*$/u.test(clean(text));
 const numeric = text => clean(text).replace(/(?<=\d)[,،٬](?=\d{3}(?:\D|$))/gu,'').replace(/٫/gu,'.').match(/\d+(?:\.\d+)?/gu) || [];
@@ -88,8 +123,11 @@ function createV2Agent({env=process.env,clock=Date.now,modelFetch=fetch,retrieve
     }
     const raw=typeof text==='string'?text:'';
     if (!raw.trim() || raw.length>600) return finish(decision('clarify',CLARIFY,'invalid_input'));
-    if (hasSecret(raw)) return finish(decision('handoff',UNKNOWN,'sensitive_input'));
-    if (explicitHuman(raw)) return finish(decision('handoff',HANDOFF,'human_requested'));
+    if (hasSecret(raw) || omittedPrivate(raw)) return finish(decision('handoff',UNKNOWN,'sensitive_input'));
+    if (explicitHuman(raw)) {
+      const contact=approvedHandoff(rules);
+      return finish(decision('handoff',contact?.text??HANDOFF,'human_requested',contact?.sourceIds??[]));
+    }
     // Avoid paid model calls for simple conversational turns.
     if (genericGreeting(raw)) return finish(decision('clarify',GREETING,'greeting'));
     if (genericSales(raw)) return finish(decision('clarify',SALES,'sales_needs'));

@@ -85,3 +85,30 @@ test('clarification cannot smuggle an unsupported statement ahead of its questio
  const r=await f.agent.answer({text:'هل البرنامج مناسب لي؟'});
  assert.equal(r.kind,'clarify');assert.doesNotMatch(r.text,/مجاني/);
 });
+
+test('conversation redaction marker is a deterministic privacy handoff',async()=>{
+ const f=fixture({kind:'answer',text:'',sourceIds:[]});
+ const r=await f.agent.answer({text:'[private information omitted]'});
+ assert.equal(r.kind,'handoff');assert.equal(r.reason,'sensitive_input');
+ assert.equal(f.calls.length,0);assert.equal(f.retrieval.length,0);
+});
+test('human handoff uses only a specifically approved staff FAQ contact',async()=>{
+ const f=fixture({});
+ const support={keyword:'التواصل مع موظف',question:'كيف أتواصل مع موظف الدعم؟',answer:'يمكنك التواصل مع أحد الموظفين عبر رقم واتساب +96770000001.'};
+ const unrelated={keyword:'إضافة موظف',question:'كيف أضيف موظف؟',answer:'يمكنك التواصل مع العميل عبر +96770000002.'};
+ const r=await f.agent.answer({text:'اشتي اكلم موظف',rules:[unrelated,support]});
+ assert.equal(r.kind,'handoff');assert.match(r.text,/\+96770000001/);assert.doesNotMatch(r.text,/70000002|تم إرسال/);
+ assert.match(r.sourceIds[0],/^faq-[a-f0-9]{24}$/);assert.equal(f.calls.length,0);
+ for (const rules of [[unrelated],[{...support,approved:false}],[support,{...support,keyword:'رقم الدعم',answer:'تواصل عبر +96770000003.'}]]) {
+   const r=await f.agent.answer({text:'اريد موظف',rules});
+   assert.equal(r.kind,'handoff');assert.equal(r.sourceIds.length,0);assert.doesNotMatch(r.text,/\+967/);
+ }
+});
+test('approved explicit WhatsApp contact link can yield a safe number, never arbitrary links',async()=>{
+ const f=fixture({});
+ const support={keyword:'رقم الدعم الفني',question:'كيف أتواصل مع الدعم؟',answer:'تواصل عبر واتساب https://wa.me/96770000001'};
+ const r=await f.agent.answer({text:'اريد موظف',rules:[support]});
+ assert.match(r.text,/\+96770000001/);
+ const bad=await f.agent.answer({text:'اريد موظف',rules:[{...support,answer:'تواصل عبر واتساب https://untrusted.example/96770000001'}]});
+ assert.doesNotMatch(bad.text,/96770000001|untrusted/);
+});
