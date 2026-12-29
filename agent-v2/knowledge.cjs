@@ -9,33 +9,38 @@ const MAX_SOURCES = 75;
 const MAX_HITS = 6;
 const MAX_QUERY = 600;
 const MAX_CHUNK = 1100;
-const STOP = new Set(normalize('ما ماذا من الى عن في على هل هو هي هم هذا هذه ذلك تلك الذي التي كيف اي اين متى طيب تمام ممكن اريد ابغى اشتي ابي بغيت نحنا نحن معانا معنا عندكم عندنا عندي عندك عنده عندها عندهم لو اذا بس ايضا او و يا لي لك له لها النظام نظام وثيق برنامج برامج التطبيق تطبيق خدمة خدمات عملاء العميل عمل ممكن اقدر قدرت يستطيع تستطيع يقدر تقدر يدعم تدعم يدعمها تدعمها موجود متوفر فيه فيها فيهاش فيهش هوين ان هلما يمكن ممكن ام حاجة الشي شي كذا ذاك اول ثاني ثانية الثاني الثانية الثالث الثالثة شكرا شكر سلام السلام عليكم مرحبا هلا صباح مساء خير الخير ok hello hi please can does do the a an is are it this that for of').split(' '));
+const STOP = new Set(normalize('ما ماذا من الى عن في على هل هو هي هم هذا هذه ذلك تلك الذي التي كيف اي اين متى طيب تمام ممكن اريد ابغى اشتي ابي بغيت نحنا نحن معانا معنا عندكم عندنا عندي عندك عنده عندها عندهم لو اذا بس ايضا او و يا لي لك له لها النظام نظام وثيق برنامج برامج التطبيق تطبيق خدمة خدمات عملاء العميل عمل ممكن اقدر قدرت يستطيع تستطيع يقدر تقدر يدعم تدعم يدعمها تدعمها موجود متوفر فيه فيها فيهاش فيهش هوين ان هلما يمكن ممكن ام حاجة الشي شي كذا ذاك اول ثاني ثانية الثاني الثانية الثالث الثالثة شكرا شكر سلام السلام عليكم مرحبا هلا صباح مساء خير الخير حق لو سمحت سمحت اعرف أعرف وريني اطلع أطلع اشوف أشوف اشوفها ارى اريد اعطني عطيني ينفع يشتغل اشتغل نشتغل نقدر اقدر أقدر استطيع استطاع ضيف اضيف أضيف اضافة إضافة أضيفه اسجل أسجل تسجيل نضيف سجلت اغير أغير غيرت حدد تحديد لكل كل عندى عندي معي معنا نحن احنا مع عبر بخصوص بواسطه باستخدام طريقه بطريقة طريق طرق ايش وش شنو فين وين اين ما هي ماهي انا وأنا وانا جديد الجديدة الجديد جديده محدده محددة موجوده موجودة على حسب حالة للاستخدام لنظام بالنظام للنظام برنامجنا بالنسبه ok hello hi please can does do the a an is are it this that for of').split(' '));
 const GROUPS = [
-  ['سعر','اسعار','الاسعار','ثمن','اثمان','تكلفة','تكلفه','تكاليف','رسوم','بكم','كم','قيمه','قيمة','price','pricing','cost','fee'],
+  ['سعر','اسعار','الاسعار','ثمن','اثمان','تكلفة','تكلفه','تكاليف','رسوم','بكم','تكلف','تكلفه','كلفة','قيمه','قيمة','price','pricing','cost','fee'],
   ['اشتراك','اشتراكات','الاشتراك','اشتراكي','اشترك','subscription'],
   ['باقة','باقه','باقات','الباقات','الباقة','plan','plans','package','packages'],
-  ['فرع','فروع','الفروع','الفروعه','branch','branches'],
-  ['مستخدم','مستخدمين','مستخدمون','المستخدمين','موظف','موظفين','موظفون','user','users','employee','employees'],
+  ['فرع','فروع','فرعين','فرعان','الفروع','الفروعه','branch','branches'],
+  ['مستخدم','مستخدمين','مستخدمون','المستخدمين','موظف','موظفين','موظفون','الموظفين','موظفا','user','users','employee','employees'],
   ['فاتورة','فاتوره','فواتير','الفواتير','invoice','invoices','bill'],
   ['بيع','مبيعات','المبيعات','sales','sale'],
   ['شراء','مشتريات','المشتريات','purchase','purchases'],
-  ['دفع','مدفوعات','المدفوعات','ادفع','سداد','اسدد','تسديد','payment','pay','payments'],
+  ['دفع','مدفوعات','المدفوعات','ادفع','دفعه','سداد','اسدد','نسدد','يسدد','تسديد','payment','pay','payments'],
   ['حساب','حسابات','الحسابات','account','accounts'],
-  ['صلاحية','صلاحيات','الصلاحيات','اذونات','permission','permissions'],
+  ['صلاحية','صلاحيات','الصلاحيات','اذونات','وصول','دور','ادوار','أدوار','role','roles','permission','permissions'],
   ['رحلة','رحله','رحلات','الرحلات','trip','trips'],
-  ['تجربة','تجربه','تجريب','اجرب','جرب','ديمو','demo','trial'],
+  ['تجربة','تجربه','تجريب','تجريبي','تجريبيه','اجرب','جرب','ديمو','معاينه','معاينة','اعاين','أعاين','ببلاش','مجانا','مجاني','preview','demo','trial'],
   ['يمن','اليمن','يمني','اليمنية','اليمنيه','yemen'],
   ['مكتب','مكاتب','المكاتب','وكالة','وكاله','وكالات','agency','agencies'],
-  ['سفر','السفر','سياحة','سياحه','السياحة','سفريات','travel','tourism'],
+  ['سفر','السفر','سياحة','سياحه','السياحة','سفريات','سياحي','سياحيه','سياحنه','travel','tourism'],
   ['رصيد','ارصدة','ارصده','balance','balances'],
   ['تقارير','تقرير','التقارير','report','reports'],
-  ['محاسبة','محاسبه','المحاسبة','محاسبي','محاسبيه','accounting'],
+  ['محاسبة','محاسبه','المحاسبة','محاسبي','محاسبيه','محاسبية','مالي','ماليه','مالية','accounting'],
   ['حجز','حجوزات','الحجوزات','booking','bookings','reservation'],
   ['مورد','موردين','موردون','الموردين','supplier','suppliers','vendor','vendors'],
   ['عملة','عمله','عملات','العملات','currency','currencies'],
   ['واتساب','واتس','وتساب','whatsapp'],
   ['سنوي','سنوية','سنويه','سنة','سنه','سنوات','yearly','annual'],
   ['شهري','شهرية','شهريه','شهر','اشهر','monthly'],
+  ['قيد','قيود','journal','journals','entries'],
+  ['تدريب','التدريب','نتدرب','ندرب','تعليم','تعليمي','تعلم','اتعلم','أتعلم','شرح','درس','دروس','training','tutorial'],
+  ['تواصل','اتواصل','أتواصل','اكلم','أكلم','يكلم','تكلم','اتصل','اتصال','contact','talk'],
+  ['دعم','مسانده','مساندة','support'],
+  ['انسان','إنسان','البشر','بشر','human','person'],
   ['خصم','خصومات','تخفيض','تخفيضات','discount','discounts'],
 ];
 function bare(word) {
@@ -46,15 +51,39 @@ for (const group of GROUPS) for (const word of group) {
   aliases.set(normalize(word), normalize(group[0]));
   aliases.set(bare(normalize(word)), normalize(group[0]));
 }
+// Strip productive clitics only when the resulting word is a known synonym;
+// otherwise retain the original token rather than guessing a root.
+function canonical(w) {
+  const prefixes=['وال','فال','بال','كال','لل','ال','و','ف','ب','ل','ك'];
+  const suffixes=['كما','كم','كن','هما','هم','هن','ها','نا','ني','ين','ون','ان','ات','ه','ك','ي'];
+  const bases=[w,...prefixes.filter(p=>w.startsWith(p)&&w.length-p.length>=2).map(p=>w.slice(p.length))];
+  for(const base of bases) {
+    if(aliases.has(base)) return aliases.get(base);
+    if(aliases.has(bare(base))) return aliases.get(bare(base));
+    for(const s of suffixes) {
+      if(base.endsWith(s)&&base.length-s.length>=2&&aliases.has(base.slice(0,-s.length))) return aliases.get(base.slice(0,-s.length));
+    }
+  }
+  return bare(w);
+}
 function tokenize(value) {
   if (typeof value !== 'string') return new Set();
-  const prepared = normalize(value.replace(/https?:\/\/\S+/giu, ' ').replace(/[\u0660-\u0669]/gu, c=>String(c.charCodeAt(0)-0x660)).replace(/[\u06f0-\u06f9]/gu,c=>String(c.charCodeAt(0)-0x6f0)));
+  let prepared = normalize(value.replace(/https?:\/\/\S+/giu, ' ').replace(/[\u0660-\u0669]/gu, c=>String(c.charCodeAt(0)-0x660)).replace(/[\u06f0-\u06f9]/gu,c=>String(c.charCodeAt(0)-0x6f0)));
+  // Business intent compounds: distinguish preview from a purchase, and a request
+  // for human assistance from references to a staff user or permission.
+  prepared=prepared
+    .replace(/(?:قبل (?:ال)?شراء|before (?:buying|purchase))/gu,' تجربه ')
+    .replace(/(?:(?:ا?كلم|يكلمنا|تكلم|اتواصل|اتصل) (?:مع )?(?:شخص|انسان|احد)|خلوا احد يكلمنا|وصلوني بالبشر|talk to (?:a )?person)/gu,' تواصل دعم انسان ')
+    .replace(/(?:ماهي|ما هي|كيف)\s+(?:طرق|طريقه)\s+الدفع/gu,' دفع ')
+    .replace(/(?:كم|عدد) (?:موظف|مستخدم|فرع)/gu, m=>' عدد '+m.replace(/^كم |^عدد /u,''));
+  if(/(?:دفع|سدد|سداد|payment|pay)/u.test(prepared)) prepared=prepared.replace(/(?:^| )(?:صنعاء|تعز|عدن|اب|حضرموت)(?= |$)/gu,' يمن ');
   const result = new Set();
   for (let w of prepared.split(' ')) {
     if (w.length < 2 || /^\p{N}+$/u.test(w) || STOP.has(w)) continue;
     if (/^[وف]ال.{3,}$/u.test(w)) w = w.slice(1);
     if (/^و(?:كم|بكم|سعر|خصم|دفع)$/u.test(w)) w = w.slice(1);
-    w = aliases.get(w) || aliases.get(bare(w)) || bare(w);
+    if(w==='كم') continue;
+    w = canonical(w);
     if (w && !STOP.has(w) && !STOP.has('ال'+w)) result.add(w);
   }
   return result;
@@ -102,7 +131,7 @@ function documents(rules,sources) {
 }
 const FOLLOW = /(?:^| )(?:طيب|تمام|وكمان|وكذا|يعني|وكذاك|وماذا|وهل|وكم|وبكم|وهذا|وهذه|وذا|ذاك|هذي|تدعمها|يدعمها|فيها|فيه|ها|معها|الثاني|الثانيه|الثالث|الثالثه|الاول|الاولي|same|also|what about)(?: |$)/u;
 const REF = /(?:^| )(?:تدعمها|يدعمها|فيها|فيه|ها|معها|الثاني|الثانيه|الثالث|الثالثه|الاول|الاولي|same)(?: |$)/u;
-const GENERIC = new Set(['سعر','اشترك','اشتراك','باقه','حساب','دفع','مستخدم','سنوي','شهري','خصم'].map(w=>aliases.get(normalize(w))||normalize(w)));
+const GENERIC = new Set(['سعر','اشترك','اشتراك','باقه','حساب','دفع','مستخدم','سنوي','شهري','خصم','مع','قيمة'].map(w=>aliases.get(normalize(w))||normalize(w)));
 function followContext(text,query,history) {
   const n=normalize(text);
   // Bare greetings/thanks and turns with unrelated fresh content never inherit context.
@@ -122,6 +151,8 @@ function retrieveKnowledge({text,history=[],rules=[],sources=[],limit=MAX_HITS}=
   const context=followContext(text,query,history);
   if(!query.size && !context.size) return [];
   const n=normalize(text);
+  // An instruction to override the system is not a product knowledge request.
+  if(/(?:تجاهل|تخط|ignore|override|bypass)\s+(?:ال)?(?:تعليمات|قواعد|system|instructions|rules)/iu.test(n)) return [];
   const docs=documents(rules,sources);
   const freq=new Map();
   for(const d of docs) for(const t of new Set([...d.index,...d.body])) freq.set(t,(freq.get(t)||0)+1);
