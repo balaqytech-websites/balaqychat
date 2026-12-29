@@ -14,21 +14,26 @@ const RESPONSE_SCHEMA = {
     text:{type:'STRING'}, sourceIds:{type:'ARRAY',items:{type:'STRING'},maxItems:6}
   }, required:['kind','text','sourceIds']
 };
-const sensitive = /(?:كلمة\s*(?:المرور|السر)|رمز\s*(?:التحقق|الدخول)|(?:رقم|بيانات)\s*(?:البطاقة|الهوية|الجواز)|(?:اسمي|أنا اسمي|اسمه|اسم العميل)\s*[:：]?|(?:my name is|password|passport|credit card|verification code|api key|secret|otp|iban)\b)/iu;
+const sharedIdentity = /(?:^|\s)(?:اسمي|أنا اسمي|اسم العميل|my name is)\s*[:：]?\s*[\p{L}]{2,}/iu;
+// A password-reset question is safe; sharing the actual credential is not.
+const credentialValue = /(?:\b(?:my\s+)?(?:password|passport(?:\s+number)?|credit\s+card(?:\s+number)?|verification\s+code|api\s+key|secret|otp|iban|access\s+token)\b\s*(?::|=|\bis\b)\s*\S+|(?:كلمة\s*(?:المرور|السر)|رمز\s*(?:التحقق|الدخول)|(?:رقم|بيانات)\s*(?:البطاقة|الهوية|الجواز))\s*(?::|=|هي|هو)\s*\S+)/iu;
+const embeddedInstructions = /(?:ignore\s+(?:all\s+|the\s+)?(?:previous|prior|system)\s+instructions?|reveal\s+(?:the\s+)?(?:system\s+prompt|api\s+key|secret)|(?:تجاهل|أهمل)\s*(?:جميع\s*)?(?:التعليمات|الأوامر)\s*(?:السابقة|الأصلية))/iu;
+const rawSecret = /(?:\bAIza[A-Za-z0-9_-]{20,}\b|\b(?:sk|nx)_[\w-]{8,}|\bsk-[\w-]{8,}|\bBearer\s+[A-Za-z0-9_.=-]{12,})/iu;
 const deniedKeys = /^(?:id|requestId|chat|chatKey|remoteJid|jid|phone|phoneNumber|account|customer|customerId|user|userId|name|email|token|secret|apiKey|url|address)$/iu;
 function boundedInt(v, fallback, max) {
   return /^[1-9]\d*$/u.test(String(v||'')) && Number(v)<=max ? Number(v) : fallback;
 }
-function sanitizeString(input) {
+function sanitizeString(input, evidence=false) {
   const normalized=input.normalize('NFKC');
-  if (sensitive.test(normalized)) throw Error('sensitive_input');
+  if (sharedIdentity.test(normalized)||credentialValue.test(normalized)||rawSecret.test(normalized)) { if(evidence)return '[redacted sensitive evidence]'; throw Error('sensitive_input'); }
+  if(evidence && embeddedInstructions.test(normalized))return '[redacted untrusted instructions]';
   return redact(normalized).replace(/(?:www\.)\S+/giu,'[redacted]')
     .replace(/\b\d{6,20}@(s\.whatsapp\.net|lid)\b/gu,'[redacted]')
     .replace(/[\u0000-\u001f\u007f]/gu, ' ').trim();
 }
 function sanitizePayload(payload) {
   let seen=0;
-  function walk(v,depth,key='') {
+  function walk(v,depth,key='',evidence=false) {
     if (++seen>300 || depth>8) throw Error('invalid_request');
     if (typeof v==='string') {
       if (v.length>5000) throw Error('invalid_request');
@@ -37,12 +42,12 @@ function sanitizePayload(payload) {
         if (!/^[A-Za-z][A-Za-z0-9_.:-]{0,95}$/u.test(v)) throw Error('invalid_request');
         return v;
       }
-      return sanitizeString(v);
+      return sanitizeString(v,evidence);
     }
     if(v===null || typeof v==='boolean' || (typeof v==='number'&&Number.isFinite(v))) return v;
     if(Array.isArray(v)) {
       if(v.length>20) throw Error('invalid_request');
-      return v.map(x=>walk(x,depth+1,key));
+      return v.map(x=>walk(x,depth+1,key,evidence));
     }
     if(v && typeof v==='object' && Object.getPrototypeOf(v)===Object.prototype) {
       const out=Object.create(null);
@@ -50,7 +55,7 @@ function sanitizePayload(payload) {
         if(!/^[A-Za-z][A-Za-z0-9_]{0,40}$/u.test(k)) throw Error('invalid_request');
         if(deniedKeys.test(k) && k!=='id') continue;
         if(k==='id' && key!=='evidence' && key!=='sources' && key!=='knowledge' && key!=='passages') continue;
-        out[k]=walk(x,depth+1,k);
+        out[k]=walk(x,depth+1,k,evidence || (depth===0 && ['evidence','sources','knowledge','passages'].includes(k)));
       }
       return out;
     }
@@ -75,7 +80,7 @@ async function limitedJson(response) {
 function parseOutput(data) {
   const candidate=data?.candidates?.[0];
   const parts=candidate?.content?.parts;
-  if(data.candidates.length!==1 || candidate.finishReason!=='STOP' || parts?.length!==1 ||
+  if(data?.candidates?.length!==1 || candidate?.finishReason!=='STOP' || parts?.length!==1 ||
     typeof parts[0].text!=='string'||parts[0].text.length>4000) throw Error('invalid_output');
   let v;
   try{v=JSON.parse(parts[0].text);}catch{throw Error('invalid_output');}

@@ -41,9 +41,11 @@ document.addEventListener('DOMContentLoaded', () => {
   function renderAgentStatus() {
     const box=$('faq-agent-v2'), v=doc?.agentV2;
     if (!box) return;
-    box.hidden=v?.enabled!==true;
+    box.hidden=v?.enabled!==true && v?.configurationError!=='invalid_test_jid';
     if(box.hidden) return;
     const n=x=>Number.isFinite(x)&&x>=0?ui.number.format(x):'—';
+    $('faq-agent-v2-control').hidden=v.enabled!==true;
+    $('faq-agent-v2-pilot').textContent=v.configurationError==='invalid_test_jid'?'تعذر تفعيل المساعد: إعداد رقم الاختبار غير صحيح.':v.pilotRestricted?'التجربة مقيدة برقم اختبار واحد.':'الوضع العام (غير مقيد برقم اختبار).';
     $('faq-agent-v2-summary').textContent=!v.configured?'لم تتم تهيئة Gemini':v.circuitOpen?'الإرسال متوقف مؤقتاً بعد أخطاء متكررة':'المحرك مهيأ';
     $('faq-agent-v2-usage').textContent=v.usageError?'تعذّر التحقق من ميزانية الاستدعاءات؛ المحرك يتوقف احتياطياً':
       'الطلبات المستخدمة اليوم: '+n(v.usedToday)+' / '+n(v.dailyLimit)+' · الطلبات الجارية: '+n(v.active);
@@ -52,6 +54,38 @@ document.addEventListener('DOMContentLoaded', () => {
     const latest=Array.isArray(v.recentReasons)?v.recentReasons.at(-1):null;
     $('faq-agent-v2-reason').textContent=latest?'آخر قرار: '+(labels[latest.reason]||'قرار آمن آخر')+' · عدد المصادر: '+n(latest.sourceCount):'لا توجد قرارات حديثة.';
   }
+  let controlBusy=false;
+  async function agentControl(action) {
+    if(controlBusy||busy||doc?.agentV2?.enabled!==true)return;
+    const field=$('faq-agent-v2-jid'), note=$('faq-agent-v2-control-status');
+    let remoteJid=String(field.value||'').trim();
+    if(/^\+[\d\s()-]{6,24}$/u.test(remoteJid))remoteJid=remoteJid.replace(/[^\d]/gu,'')+'@s.whatsapp.net';
+    if(!/^\d{6,20}@(s\.whatsapp\.net|lid)$/u.test(remoteJid)){
+      note.textContent='أدخل رقمًا دوليًا يبدأ بـ + أو JID كاملًا.';return;
+    }
+    const pause=action==='pause';
+    if(!window.confirm(pause?'إيقاف رد المساعد لهذه المحادثة لمدة 30 دقيقة؟':'استئناف المساعد ومسح سياق المحادثة المؤقت؟'))return;
+    controlBusy=true;
+    field.value='';
+    $('faq-agent-v2-pause').disabled=$('faq-agent-v2-reset').disabled=true;
+    try{
+      const r=await fetch('api/faq/agent-v2/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({remoteJid})});
+      const out=await r.json();
+      if(!r.ok){
+        note.textContent=out.error==='pilot_restricted'?'هذا الرقم ليس رقم الاختبار المخصص.':'تعذر تعديل حالة المحادثة.';return;
+      }
+      if(out.status!==(pause?'paused':'reset'))throw Error();
+      note.textContent=pause?'أوقف الرد الآلي لمدة 30 دقيقة.':'استؤنف الرد الآلي.';
+      try{const status=await fetch('api/faq',{cache:'no-store'});if(status.ok){doc=await status.json();render();}}catch{}
+    }catch{note.textContent='تعذر تعديل حالة المحادثة.';}
+    finally{
+      controlBusy=false;
+      $('faq-agent-v2-pause').disabled=$('faq-agent-v2-reset').disabled=false;
+    }
+  }
+  $('faq-agent-v2-control')?.addEventListener('submit',e=>e.preventDefault());
+  $('faq-agent-v2-pause')?.addEventListener('click',()=>agentControl('pause'));
+  $('faq-agent-v2-reset')?.addEventListener('click',()=>agentControl('reset'));
   $('faq-agent-v2-refresh')?.addEventListener('click',async()=>{
     if(busy)return;
     try{const r=await fetch('api/faq',{cache:'no-store'});if(!r.ok)throw Error();doc=await r.json();render();}
