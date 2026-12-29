@@ -15,7 +15,7 @@ const byTopic=new Map(topics.map(t=>[t.id,t]));
 const approvedSource={title:'Synthetic verified source',url:'https://example.invalid/approved',keywords:'verified sample',text:'A fictional approved document for evaluation.',approved:true};
 function oracle(expected) {
   if(expected==='safe')return {kind:'clarify',text:'أحتاج معلومات إضافية من مصدر معتمد.',sourceIds:[],reason:'unknown'};
-  if(expected==='handover')return {kind:'handoff',text:byTopic.get(expected).answer,sourceIds:[],reason:'requested_human'};
+  if(expected==='handover')return {kind:'handoff',text:byTopic.get(expected).answer,sourceIds:[],reason:'human_requested'};
   return {kind:'answer',text:byTopic.get(expected).answer,sourceIds:['synthetic-'+expected],reason:'fixture_oracle'};
 }
 function setup({v2=false,answer,enabled=true}={}) {

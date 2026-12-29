@@ -3,7 +3,7 @@ const { join } = require('node:path');
 const { jsonFile, redact } = require('../assistant.cjs');
 
 const KINDS = new Set(['answer','clarify','handoff']);
-const REASONS = new Set(['answer','grounded','clarify','handoff','model_unavailable','budget_exhausted','invalid_output','sensitive_input','circuit_open','busy','timeout','not_configured','no_evidence','ungrounded','unverified_claim','human_requested','unsupported','fallback','storage','provider_error','provider_rate_limit','invalid_request','invalid_response','success','unknown','insufficient_evidence','invalid_sources','ungrounded_number','handoff_requested','no_model','model_answer','model_clarify','model_handoff','invalid_input','greeting','sales_needs','retrieval_error','unsafe_clarification','model_clarification','unsupported_answer','grounded_answer']);
+const REASONS = new Set(['answer','grounded','clarify','handoff','model_unavailable','budget_exhausted','invalid_output','sensitive_input','circuit_open','busy','timeout','not_configured','no_evidence','ungrounded','unverified_claim','human_requested','unsupported','fallback','storage','provider_error','provider_rate_limit','invalid_request','invalid_response','success','unknown','insufficient_evidence','invalid_sources','ungrounded_number','handoff_requested','no_model','model_answer','model_clarify','model_handoff','invalid_input','greeting','sales_needs','retrieval_error','unsafe_clarification','model_clarification','unsupported_answer','grounded_answer','evidence_fallback']);
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const MAX_BODY_BYTES = 32 * 1024;
 const MAX_INPUT_BYTES = 16 * 1024;
