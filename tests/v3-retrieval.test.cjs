@@ -82,3 +82,38 @@ test('explicit unapprove suppresses bundled source and rule overrides keep curre
  const removed=await r.retrieve({text:'تكلفة المورد',rules:[],sources:[sources[0],{...sources[0],approved:false}]});
  assert.deepEqual(removed,[]);
 });
+test('generic unrelated price asks do not return Wathik subscription; terse pricing stays useful',async()=>{
+ const r=createRetriever({env:{}});
+ assert.deepEqual(await r.retrieve({text:'كم سعر الذهب؟',rules,sources}),[]);
+ assert.equal((await r.retrieve({text:'كم السعر؟',rules,sources}))[0].title,'أسعار وثيق');
+ assert.equal((await r.retrieve({text:'بكم النظام؟',rules,sources}))[0].title,'أسعار وثيق');
+});
+test('semantic-only paraphrase retrieves an approved indexed passage, no private history and no stale vector reuse',async t=>{
+ const {env,calls,doFetch}=await fixture(t);
+ const docs=[{keyword:'الأرشفة الإلكترونية',question:'حفظ المستندات رقميا',answer:'احفظ المستندات ومعاملاتها رقميا.'},
+   {keyword:'ضريبة المبيعات',question:'ضبط الضريبة',answer:'راجع حقول الضريبة.'}];
+ const q='هل أستطيع جمع الأوراق في مكان واحد؟';
+ const absent=await createRetriever({env:{}}).retrieve({text:q,rules:docs});
+ assert.deepEqual(absent,[]);
+ await buildIndex({env,doFetch,rules:docs,build:true});
+ const h=createRetriever({env,doFetch});
+ const out=await h.retrieve({text:q,history:[{role:'user',text:'اسمي عبدالله ورقمي 967770123456'}],rules:docs});
+ assert.equal(out[0].title,'الأرشفة الإلكترونية');assert.equal(calls.length,2);
+ const queryBody=JSON.stringify(calls[1].p);
+ assert.match(queryBody,/الأوراق/);assert.doesNotMatch(queryBody,/عبدالله|967770123456/);
+ const stale=createRetriever({env:{...env,BALAQY_WATHIK_AGENT_V3_QUERY_DAILY_LIMIT:'5'},doFetch});
+ const after=await stale.retrieve({text:q,rules:[{...docs[0],answer:'نص معدل لم تتم فهرسته.'},{...docs[1],approved:false}]});
+ assert.deepEqual(after,[]);assert.equal(calls.length,2);
+});
+test('semantic low-similarity unrelated request and explicit identifiers never produce arbitrary facts',async t=>{
+ const {env,calls,doFetch}=await fixture(t);
+ const docs=[{keyword:'الأرشفة الإلكترونية',question:'حفظ المستندات رقميا',answer:'احفظ المستندات ومعاملاتها رقميا.'},
+   {keyword:'ضريبة المبيعات',question:'ضبط الضريبة',answer:'راجع حقول الضريبة.'}];
+ await buildIndex({env,doFetch,rules:docs,build:true});
+ const h=createRetriever({env:{...env,BALAQY_WATHIK_AGENT_V3_QUERY_DAILY_LIMIT:'5'},doFetch:async(url,opts)=>{calls.push({url,p:JSON.parse(opts.body)});return response({embedding:{values:mockVector(90)}});}});
+ assert.deepEqual(await h.retrieve({text:'كيف يتكون الضباب؟',rules:docs}),[]);assert.equal(calls.length,2);
+ for(const text of ['أنا محمد كيف أحفظ المستندات؟','كيف أفتح حسابي؟','ما رمز التحقق 1234؟','اسم العميل أحمد كيف أسجله؟','ماذا عن 967770123456؟']){
+   await h.retrieve({text,rules:docs});
+ }
+ assert.equal(calls.length,2);
+});

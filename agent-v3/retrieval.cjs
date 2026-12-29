@@ -73,7 +73,11 @@ function intent(text,history){
  if(CONTACT.test(n))return 'contact';
  if(INTRO.test(n))return 'intro';
  if(ACCOUNTING.test(n)&&!SUB.test(n))return 'accounting';
- if(SUB.test(n)&&RATE.test(n)||RATE.test(n)&&!ACCOUNTING.test(n))return 'subscription';
+ if(SUB.test(n)&&RATE.test(n))return 'subscription';
+ if(RATE.test(n)&&!ACCOUNTING.test(n)){
+  const priceWords=normalize('سعر السعر اسعار الاسعار سعره سعرها اسعاركم اسعاركم سعركم سعرك سعره سعره كلفة تكلفه تكلفته تكلفة تكلفتها تكلفة رسوم الرسوم رسومات قيمه القيمة قيمة قيمته قيمتها بكم تكلف كم المبلغ مبلغ how much cost costs price prices pricing rates rate fee fees').split(' ').map(bare);
+  if([...words(text)].every(x=>priceWords.includes(x))||/(?:وثيق|نظام|برنامج|تطبيق|wathik|system|software)/iu.test(n))return 'subscription';
+ }
  if(ref.test(n)&&n.length<50&&SUB.test(normalize(prev)))return 'subscription';
  return 'general';
 }
@@ -88,6 +92,7 @@ function lexical(text,history,rules,sources,docs,kind){
   const exact=d.keys.some(x=>normalize(x)===n&&n.length>1);
   const type=kind==='subscription'?isPriceDoc(d):kind==='accounting'?!isPriceDoc(d):kind==='contact'?CONTACT_DOC.test(k):kind==='intro'?INTRO_DOC.test(k):true;
   if(!type)continue;
+  if(kind==='general'&&isPriceDoc(d)&&RATE.test(n)&&!SUB.test(n)&&!/(?:وثيق|نظام|برنامج|تطبيق|wathik|system|software)/iu.test(n))continue;
   const keys=words(d.keys.join(' ')); const body=words(d.text);
   const match=[...q].filter(x=>keys.has(x)||[...keys].some(y=>fuzzyMatch(x,y)));
   const bodyMatch=[...q].filter(x=>body.has(x));
@@ -171,13 +176,53 @@ async function buildIndex({env=process.env,doFetch=fetch,rules=[],sources=[],out
  try{await fs.writeFile(tmp,body,{mode:0o600,flag:'wx',flush:true});await fs.rename(tmp,output);}finally{await fs.rm(tmp,{force:true}).catch(()=>{});}
  return {docs:docs.length,reused:reusable.length,needsEmbedding:pending.length,model,dimensions:dim,generated:true};
 }
-function queryText(text,history,docs){
- if(pii.test(text)||injection.test(text))return '';
- const vocab=new Set(docs.flatMap(d=>[...words(d.keys.join(' ')),...words(d.text)]));
- const prior=(Array.isArray(history)?history:[]).filter(x=>x?.role==='user'&&typeof x.text==='string').at(-1)?.text||'';
- const eligibleHistory=!pii.test(prior)&&!injection.test(prior)&&ref.test(normalize(text))?prior:'';
- const q=[...words(text+' '+eligibleHistory)].filter(w=>vocab.has(w));
- return q.length?cappedBytes(q.slice(0,20).join(' '),600):'';
+function queryText(text){
+ // Only this turn's ordinary product question may leave the process. Never send
+ // conversation history, supplied identities, numbers/URLs or account-specific facts.
+ if(pii.test(text)||injection.test(text)||/\p{Nd}/u.test(text)||redact(text)!==text||/(?:انا\s+\S+|أنا\s+\S+|I am\s+\S+|I'm\s+\S+|اسمه|اسمها|اسم\s*(?:العميل|المسافر|الموظف|المورد)|السيد(?:ة)?\s+\S+|الدكتور\s+\S+|الاستاذ\s+\S+|الأستاذ\s+\S+|ابني|ابنتي|زوجتي|حجزي|فاتورتي|حسابي|مستفيدي|رقمي|my\s+(?:name|account|invoice|booking|passport|phone)|customer\s+(?:named|name|id)|passport\s+number)/iu.test(text))return '';
+ const n=normalize(text);
+ if(!/(?:^|\s)(?:كيف|هل|ايش|وش|ما|ماذا|كم|ليش|لماذا|اين|وين|هل|ممكن|اريد|ابغى|اشتي|what|how|can|does|where|why)(?:$|\s)|[؟?]/u.test(text+' '+n))return '';
+ const clean=redact(text).replace(/[^\p{L}\s]/gu,' ').replace(/\s+/gu,' ').trim();
+ const parts=clean.split(' ').filter(Boolean);
+ return parts.length>=2&&parts.length<=35?cappedBytes(parts.join(' '),600):'';
+}
+function candidateAllowed(d,kind,text){
+ const n=normalize(text), k=normalize(d.keys.join(' '));
+ if(kind==='subscription')return isPriceDoc(d);
+ if(kind==='accounting')return !isPriceDoc(d);
+ if(kind==='contact')return CONTACT_DOC.test(k);
+ if(kind==='intro')return INTRO_DOC.test(k);
+ if(isPriceDoc(d)&&RATE.test(n)&&!SUB.test(n)&&!/(?:وثيق|نظام|برنامج|تطبيق|wathik|system|software)/iu.test(n))return false;
+ return true;
+}
+function semanticRank(index,docs,query,intentKind,text){
+ const result=[];
+ for(const d of docs){
+  if(!candidateAllowed(d,intentKind,text))continue;
+  const entry=index.get(d.id);
+  if(!entry||entry.digest!==entryDigest(d))continue;
+  const similarity=entry.vector.reduce((sum,x,i)=>sum+x*query[i],0);
+  if(Number.isFinite(similarity))result.push({doc:d,similarity});
+ }
+ return result.sort((a,b)=>b.similarity-a.similarity||a.doc.id.localeCompare(b.doc.id,'en'));
+}
+function combineRanks(lexicalRank,semanticRanked){
+ const lexicalIds=new Set(lexicalRank.map(r=>r.doc.id));
+ const top=semanticRanked[0], runnerUp=semanticRanked[1];
+ if(!top||top.similarity<0.80)return lexicalRank;
+ // A semantic-only result needs both strong absolute similarity and rank separation
+ // from the next distinct hit. Without these, return local evidence only.
+ const separated=top.similarity-(runnerUp?.similarity??0)>=0.035;
+ const scores=new Map(lexicalRank.map((r,i)=>[r.doc.id,{doc:r.doc,score:r.score+(12/(1+i))}]));
+ for(let i=0;i<Math.min(6,semanticRanked.length);i++){
+  const r=semanticRanked[i],existing=scores.get(r.doc.id);
+  if(r.similarity<0.80)continue;
+  if(!existing&&(!separated||i>0&&r.similarity<top.similarity-.04))continue;
+  const weighted=18/(1+i)+Math.max(0,(r.similarity-0.80)*10);
+  if(existing)existing.score+=weighted;
+  else scores.set(r.doc.id,{doc:r.doc,score:weighted});
+ }
+ return [...scores.values()].sort((a,b)=>b.score-a.score||a.doc.id.localeCompare(b.doc.id,'en'));
 }
 function createRetriever({env=process.env,clock=Date.now,doFetch=fetch}={}){
  const enabled=env.BALAQY_WATHIK_AGENT_V3_QUERY_EMBEDDINGS_ENABLED==='true';
@@ -213,18 +258,18 @@ function createRetriever({env=process.env,clock=Date.now,doFetch=fetch}={}){
   const docs=documents(rules,sources),kind=intent(text,history);
   // use canonical approved sources after dedupe so V2 contextual ranking doesn't observe stale duplicates
   const latest=approvedSources(sources);
-  const rank=lexical(text,history,approvedRules(rules),latest,docs,kind);
+  let rank=lexical(text,history,approvedRules(rules),latest,docs,kind);
   counters.lexical++;
-  if(enabled&&keyOf(env)&&rank.length){
-   const idx=await getIndex();const q=queryText(text,history,docs);
+  if(enabled&&keyOf(env)){
+   const q=queryText(text);
    if(!q)counters.privacySkipped++;
-   if(idx&&q){
-    const matches=rank.filter(r=>idx.get(r.doc.id)?.digest===entryDigest(r.doc));
-    if(matches.length){const v=await queryVector(q);if(v){
-     for(const r of matches){const e=idx.get(r.doc.id).vector;const similarity=e.reduce((sum,x,i)=>sum+x*v[i],0);
-      if(similarity>=0.72)r.score+=Math.min(8,Math.max(0,(similarity-0.72)*25));}
-     rank.sort((a,b)=>b.score-a.score||a.doc.id.localeCompare(b.doc.id,'en'));counters.semantic++;
-    }}
+   if(q){
+    const idx=await getIndex();
+    const matching=idx&&docs.filter(d=>candidateAllowed(d,kind,text)&&idx.get(d.id)?.digest===entryDigest(d));
+    if(matching?.length){
+     const v=await queryVector(q);
+     if(v){rank=combineRanks(rank,semanticRank(idx,matching,v,kind,text));counters.semantic++;}
+    }
    }
   }
   return rank.slice(0,6).map(({doc:d,score})=>({id:d.id,title:d.title,text:d.text,...(d.url?{url:d.url}:{}),score:Number(score.toFixed(3))}));
