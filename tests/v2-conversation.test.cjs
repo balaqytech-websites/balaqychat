@@ -79,4 +79,3 @@ test('reset endpoint is protected by existing admin session and exact Origin',as
  assert.equal((await request(path,{origin,'content-type':'application/json',cookie},'{}')).status,400);
  assert.equal((await request(path,{origin,'content-type':'application/json',cookie},body)).status,200);
 });
-

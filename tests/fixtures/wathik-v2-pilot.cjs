@@ -33,4 +33,3 @@ const multi = [
 const rules = topics.map(t=>({keyword:t.keyword,question:t.title,answer:t.answer,aliases:t.aliases}));
 const cases = topics.flatMap(t=>t.queries.map((text,i)=>({id:t.id+'-'+String(i+1).padStart(2,'0'),text,expected:t.id}))).concat(unknowns.map((text,i)=>({id:'unknown-'+(i+1),text,expected:'safe'})));
 module.exports={topics,rules,cases,multi};
-

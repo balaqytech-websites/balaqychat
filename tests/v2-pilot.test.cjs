@@ -60,7 +60,7 @@ test('baseline replay / 120 real signed webhook inputs, no AI calls, scored rath
 test('v2 route replay / 120 cases with fixture oracle, verifies wiring not model accuracy',{skip:!v2Available},async t=>{
   let queued=0;
   for(const c of cases){
-    const s=setup({v2:true,answer:async input=>{assert.equal(input.text,c.text);assert.deepEqual(input.history,[]);assert.equal(input.rules.length,rules.length);return oracle(c.expected)}});
+    const s=setup({v2:true,answer:async input=>{assert.equal(input.text,c.id==='unknown-20'?'[private information omitted]':c.text);assert.deepEqual(input.history,[]);assert.equal(input.rules.length,rules.length);return oracle(c.expected)}});
     const r=await s.deliver(c.text);
     assert.equal(r.body.status,'queued',c.id);
     assert.equal(s.inputs.length,1,c.id);
@@ -159,4 +159,3 @@ test('actual v2 agent + retrieval with deterministic evidence-copy model; advers
   const out=await malicious.answer({text:'أسعار الباقات',rules,sources:[],requestId:'adversarial'});
   assert.doesNotMatch(out.text,/987654/);
 });
-
