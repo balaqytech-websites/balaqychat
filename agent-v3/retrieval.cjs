@@ -124,20 +124,21 @@ async function embeddingFetch({doFetch,env,request,batched=false}){
  const model=modelOf(env),dim=dimensions(env),key=keyOf(env);
  if(!key||key.length>400)throw Error('not_configured');
  const controller=new AbortController();let timer;
+ const timeoutMs=batched?configInt(env.BALAQY_WATHIK_AGENT_V3_BUILD_TIMEOUT_MS,15000,1000,30000):3000;
  try{
   return await Promise.race([(async()=>{
    const res=await doFetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':'+(batched?'batchEmbedContents':'embedContent'),{
     method:'POST',redirect:'error',headers:{'x-goog-api-key':key,'Content-Type':'application/json'},body:JSON.stringify(request),signal:controller.signal
    });
-   if(!res.ok){res.body?.cancel().catch(()=>{});throw Error('provider_error');}
+   if(!res.ok){res.body?.cancel().catch(()=>{});const e=Error('provider_http_error');if(Number.isInteger(res.status)&&res.status>=100&&res.status<=599)e.httpStatus=res.status;throw e;}
    const reader=res.body?.getReader();if(!reader)throw Error('invalid_response');const chunks=[];let size=0;
    try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>2*1024*1024)throw Error('invalid_response');chunks.push(Buffer.from(value));}}
    finally{reader.cancel().catch(()=>{});}
-   const data=JSON.parse(Buffer.concat(chunks).toString('utf8'));
-   const vectors=batched?data?.embeddings?.map(e=>vector(e.values,dim)):[vector(data?.embedding?.values,dim)];
+   let data;try{data=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw Error('invalid_response');}
+   const vectors=batched?(Array.isArray(data?.embeddings)?data.embeddings.map(e=>vector(e?.values,dim)):null):[vector(data?.embedding?.values,dim)];
    if(!Array.isArray(vectors)||vectors.some(x=>!x)||vectors.length!==(batched?request.requests.length:1))throw Error('invalid_response');
    return vectors;
-  })(),new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('timeout'));},3000);})]);
+  })(),new Promise((_,reject)=>{timer=setTimeout(()=>{reject(Error('timeout'));controller.abort();},timeoutMs);})]);
  }finally{clearTimeout(timer);controller.abort();}
 }
 async function readIndex(path,model,dim){
@@ -153,28 +154,72 @@ async function readIndex(path,model,dim){
   return map;
  }catch{return null;}
 }
+const BUILD_CODES=new Set(['build_disabled','build_budget','build_locked','not_configured','provider_http_error','timeout','invalid_response','index_too_large','storage_error','invalid_input_file','invalid_arguments','missing_corpus','provider_network_error']);
+function safeBuildError(error,progress){
+ const raw=error?.message;
+ const reason=BUILD_CODES.has(raw)?raw:'provider_network_error';
+ const e=Error(reason);
+ const status=error?.httpStatus;
+ if(reason==='provider_http_error'&&Number.isInteger(status)&&status>=100&&status<=599)e.httpStatus=status;
+ e.progress=progress;return e;
+}
+async function writeIndex(path,model,dim,entries){
+ const sorted=[...entries].sort((a,b)=>a.id.localeCompare(b.id,'en'));
+ const body=JSON.stringify({version:VERSION,model,dim,digest:hash(JSON.stringify(sorted)),entries:sorted});
+ if(Buffer.byteLength(body)>MAX_INDEX_BYTES)throw Error('index_too_large');
+ const tmp=path+'.'+randomUUID()+'.tmp';
+ try{
+  await fs.mkdir(dirname(path),{recursive:true,mode:0o700});
+  await fs.writeFile(tmp,body,{mode:0o600,flag:'wx',flush:true});
+  await fs.rename(tmp,path);
+ }catch{throw Error('storage_error');}
+ finally{await fs.rm(tmp,{force:true}).catch(()=>{});}
+}
 async function buildIndex({env=process.env,doFetch=fetch,rules=[],sources=[],output=indexPath(env),build=false}={}){
  const docs=documents(rules,sources).filter(x=>embeddingText(x)),model=modelOf(env),dim=dimensions(env);
- const old=await readIndex(output,model,dim),reusable=docs.filter(d=>old?.get(d.id)?.digest===entryDigest(d));
- if(!build)return {docs:docs.length,reused:reusable.length,needsEmbedding:docs.length-reusable.length,model,dimensions:dim,generated:false};
- if(env.BALAQY_WATHIK_AGENT_V3_BUILD_EMBEDDINGS_ENABLED!=='true')throw Error('build_disabled');
- const entries=[],pending=[];
- for(const d of docs){const digest=entryDigest(d);const cached=old?.get(d.id);if(cached?.digest===digest)entries.push({id:d.id,digest,vector:cached.vector});else pending.push({doc:d,digest});}
- const maxCalls=configInt(env.BALAQY_WATHIK_AGENT_V3_BUILD_CALL_LIMIT,25,1,50);
- if(Math.ceil(pending.length/MAX_BATCH)>maxCalls)throw Error('build_budget');
- for(let i=0;i<pending.length;i+=MAX_BATCH){
-  const batch=pending.slice(i,i+MAX_BATCH);
-  const request={requests:batch.map(p=>requestData(embeddingText(p.doc),model,dim,false))};
-  const result=await embeddingFetch({doFetch,env,request,batched:true});
-  batch.forEach((p,j)=>entries.push({id:p.doc.id,digest:p.digest,vector:result[j]}));
- }
- entries.sort((a,b)=>a.id.localeCompare(b.id,'en'));
- const body=JSON.stringify({version:VERSION,model,dim,digest:hash(JSON.stringify(entries)),entries});
- if(Buffer.byteLength(body)>MAX_INDEX_BYTES)throw Error('index_too_large');
- await fs.mkdir(dirname(output),{recursive:true,mode:0o700});
- const tmp=output+'.'+randomUUID()+'.tmp';
- try{await fs.writeFile(tmp,body,{mode:0o600,flag:'wx',flush:true});await fs.rename(tmp,output);}finally{await fs.rm(tmp,{force:true}).catch(()=>{});}
- return {docs:docs.length,reused:reusable.length,needsEmbedding:pending.length,model,dimensions:dim,generated:true};
+ const stage=output+'.partial',lock=output+'.lock';
+ let locked=false;
+ const progress={docs:docs.length,reused:0,attemptedBatches:0,completedBatches:0,savedDocs:0};
+ try{
+  if(build){
+   if(env.BALAQY_WATHIK_AGENT_V3_BUILD_EMBEDDINGS_ENABLED!=='true')throw Error('build_disabled');
+   try{await fs.mkdir(dirname(output),{recursive:true,mode:0o700});await fs.writeFile(lock,'builder-lock\n',{mode:0o600,flag:'wx'});locked=true;}
+   catch(e){throw Error(e?.code==='EEXIST'?'build_locked':'storage_error');}
+  }
+  const final=await readIndex(output,model,dim),partial=await readIndex(stage,model,dim);
+  const entries=[],pending=[];
+  for(const d of docs){
+   const digest=entryDigest(d);
+   const cached=[final?.get(d.id),partial?.get(d.id)].find(e=>e?.digest===digest);
+   if(cached)entries.push({id:d.id,digest,vector:cached.vector});else pending.push({doc:d,digest});
+  }
+  progress.reused=entries.length;progress.savedDocs=entries.length;
+  const maxCalls=configInt(env.BALAQY_WATHIK_AGENT_V3_BUILD_CALL_LIMIT,25,1,50);
+  const timeoutMs=configInt(env.BALAQY_WATHIK_AGENT_V3_BUILD_TIMEOUT_MS,15000,1000,30000);
+  if(!build)return {docs:docs.length,reused:entries.length,needsEmbedding:pending.length,model,dimensions:dim,batchesNeeded:Math.ceil(pending.length/MAX_BATCH),timeoutMs,generated:false};
+  if(Math.ceil(pending.length/MAX_BATCH)>maxCalls)throw Error('build_budget');
+  for(let i=0;i<pending.length;i+=MAX_BATCH){
+   const batch=pending.slice(i,i+MAX_BATCH);
+   const request={requests:batch.map(p=>requestData(embeddingText(p.doc),model,dim,false))};
+   progress.attemptedBatches++;
+   const result=await embeddingFetch({doFetch,env,request,batched:true});
+   batch.forEach((p,j)=>entries.push({id:p.doc.id,digest:p.digest,vector:result[j]}));
+   progress.completedBatches++;
+   // Resume only from fully validated, flushed batches. Runtime never reads this path.
+   await writeIndex(stage,model,dim,entries);progress.savedDocs=entries.length;
+  }
+  await writeIndex(output,model,dim,entries);
+  await fs.rm(stage,{force:true}).catch(()=>{});
+  return {...progress,needsEmbedding:pending.length,model,dimensions:dim,timeoutMs,generated:true};
+ }catch(e){throw safeBuildError(e,progress);}
+ finally{if(locked)await fs.rm(lock,{force:true}).catch(()=>{});}
+}
+function formatBuildError(e){
+ const reason=BUILD_CODES.has(e?.message)?e.message:'invalid_input_file';
+ const progress=e?.progress||{};
+ const count=key=>Number.isSafeInteger(progress[key])&&progress[key]>=0?progress[key]:0;
+ return {generated:false,reason,...(reason==='provider_http_error'&&Number.isInteger(e.httpStatus)&&e.httpStatus>=100&&e.httpStatus<=599?{httpStatus:e.httpStatus}:{}),
+   docs:count('docs'),reused:count('reused'),attemptedBatches:count('attemptedBatches'),completedBatches:count('completedBatches'),savedDocs:count('savedDocs')};
 }
 function queryText(text){
  // Only this turn's ordinary product question may leave the process. Never send
@@ -277,4 +322,4 @@ function createRetriever({env=process.env,clock=Date.now,doFetch=fetch}={}){
  function status(){return {embeddingEnabled:enabled,embeddingModel:model,indexReady,usedToday:usage.day===day()?usage.count:0,inputBytesToday:usage.day===day()?usage.bytes:0,dailyLimit,dailyBytes,...counters};}
  return {retrieve,status};
 }
-module.exports={createRetriever,buildIndex};
+module.exports={createRetriever,buildIndex,formatBuildError};

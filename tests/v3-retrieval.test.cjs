@@ -117,3 +117,41 @@ test('semantic low-similarity unrelated request and explicit identifiers never p
  }
  assert.equal(calls.length,2);
 });
+test('build failure exposes only fixed status/progress, resumes successfully saved batch without charging again',async t=>{
+ const {env,dir}=await fixture(t);
+ const many=Array.from({length:13},(_,i)=>({keyword:'Public documentation item '+i,question:'Guide item '+i,answer:'Approved public reference '+i}));
+ let calls=0;
+ const failsSecond=async(url,opts)=>{
+   calls++;
+   if(calls===2)return new Response('provider body contains private secret NEVER_EXPOSE',{status:429});
+   return response({embeddings:JSON.parse(opts.body).requests.map((_,i)=>({values:mockVector(i)}))});
+ };
+ const {formatBuildError}=require('../agent-v3/retrieval.cjs');
+ let diagnostic;
+ await assert.rejects(buildIndex({env,doFetch:failsSecond,rules:many,build:true}),e=>{
+   diagnostic=formatBuildError(e);return e.message==='provider_http_error';
+ });
+ assert.deepEqual(diagnostic,{generated:false,reason:'provider_http_error',httpStatus:429,docs:13,reused:0,attemptedBatches:2,completedBatches:1,savedDocs:12});
+ assert.doesNotMatch(JSON.stringify(diagnostic),/NEVER_EXPOSE|private secret|not-real-key/);
+ const out=path.join(dir,'wathik-v3-embedding-index.json');
+ await assert.rejects(fs.access(out));
+ await fs.access(out+'.partial');
+ await assert.rejects(fs.access(out+'.lock'));
+ const dry=await buildIndex({env,doFetch:failsSecond,rules:many});
+ assert.equal(dry.reused,12);assert.equal(dry.needsEmbedding,1);assert.equal(dry.batchesNeeded,1);assert.equal(dry.timeoutMs,15000);
+ const retry=await buildIndex({env,doFetch:failsSecond,rules:many,build:true});
+ assert.equal(retry.reused,12);assert.equal(retry.attemptedBatches,1);assert.equal(retry.savedDocs,13);assert.equal(calls,3);
+ await fs.access(out);await assert.rejects(fs.access(out+'.partial'));
+});
+test('build timeout configured separately and expensive builder lock prevents concurrency',async t=>{
+ const {env,dir}=await fixture(t);
+ const {formatBuildError}=require('../agent-v3/retrieval.cjs');
+ let calls=0;
+ const never=()=>{calls++;return new Promise(()=>{});};
+ const p=buildIndex({env:{...env,BALAQY_WATHIK_AGENT_V3_BUILD_TIMEOUT_MS:'1000'},doFetch:never,rules:[rules[0]],build:true});
+ while(!calls)await new Promise(r=>setTimeout(r,5));
+ await assert.rejects(buildIndex({env,doFetch:never,rules:[rules[0]],build:true}),/build_locked/);
+ await assert.rejects(p,e=>{assert.equal(formatBuildError(e).reason,'timeout');assert.equal(formatBuildError(e).attemptedBatches,1);return true;});
+ assert.equal(calls,1);
+ await assert.rejects(fs.access(path.join(dir,'wathik-v3-embedding-index.json.lock')));
+});

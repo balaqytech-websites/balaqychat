@@ -12,7 +12,7 @@ Input files may be an array of FAQ rules ({keyword, question, aliases, answer}),
 
 Only after cost approval and review of source contents, set BALAQY_WATHIK_AGENT_V3_BUILD_EMBEDDINGS_ENABLED=true and explicitly append --build. Optional --output chooses the index path. This invokes Gemini's synchronous batchEmbedContents with at most 12 separate document requests per batch and a conservative maximum 25 batch calls per build invocation (configurable 1–50). Input to each request is capped at 2400 UTF-8 bytes. Public evidence containing actual secret assignments/obvious injection is skipped; common identifiers, emails, URLs and phone numbers are redacted. Never copy the key to the command line or index.
 
-Existing vectors are reused only if model, dimensions and full source digest match. File is atomically replaced once, after all batches have succeeded, so a failed builder does not replace the last index. Stored entries contain evidence ID, content digest, normalized vector, model/version/dimensions and an aggregate digest, not original text. File cap is 24 MiB and at most 500 documents. An absent, corrupt, stale or incompatible index yields local lexical behavior.
+Existing vectors are reused only if model, dimensions and full source digest match. Each successful validated batch is atomically staged in <index>.partial; the live index is replaced only after all batches succeed. Runtime never reads partial data. Re-run the identical build to reuse digest-matching vectors from the stage or existing final index; only missing/changed vectors are requested. No automatic retries. A failure diagnostic reports a fixed reason, optional numeric HTTP status, attemptedBatches, completedBatches, savedDocs and reused; no body, secret or arbitrary exception text. Attempted requests may be charged by the provider even when a response failed, so a retry only requests the remaining documents. An exclusive <index>.lock prevents competing builds; after a crash, remove a stale lock only once you have verified no builder is running. Stored entries contain evidence ID, content digest, normalized vector, model/version/dimensions and an aggregate digest, not original text. File cap is 24 MiB and at most 500 documents. An absent, corrupt, stale or incompatible index yields local lexical behavior.
 
 ## Embeddings runtime
 
@@ -23,6 +23,7 @@ Both build and query are disabled independently by default. To enable hybrid sem
 | BALAQY_WATHIK_AGENT_V3_EMBEDDING_MODEL | gemini-embedding-001 | gemini-embedding-001 or gemini-embedding-2 |
 | BALAQY_WATHIK_AGENT_V3_EMBEDDING_DIMENSIONS | 768 | 128–3072 |
 | BALAQY_WATHIK_AGENT_V3_BUILD_CALL_LIMIT | 25 | 1–50 synchronous batch calls per build |
+| BALAQY_WATHIK_AGENT_V3_BUILD_TIMEOUT_MS | 15000 | 1000–30000 ms per batch |
 | BALAQY_WATHIK_AGENT_V3_QUERY_DAILY_LIMIT | 20 | 1–200 |
 | BALAQY_WATHIK_AGENT_V3_QUERY_DAILY_BYTES | 40000 | 100–500000 |
 

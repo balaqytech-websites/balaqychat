@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs/promises');
 const {resolve}=require('node:path');
-const {buildIndex}=require('./retrieval.cjs');
+const {buildIndex,formatBuildError}=require('./retrieval.cjs');
 async function read(path){
  if(!path)return {rules:[],sources:[]};
  const absolute=resolve(path),stat=await fs.stat(absolute);
@@ -26,4 +26,4 @@ async function main(args){
  const summaries=await buildIndex({rules:[...corpus.rules,...approved.rules],sources:[...corpus.sources,...approved.sources],...(opts['--output']?{output:resolve(opts['--output'])}:{}),build});
  process.stdout.write(JSON.stringify(summaries)+'\n');
 }
-if(require.main===module)main(process.argv.slice(2)).catch(()=>{process.stderr.write('Embedding index not generated. Check input, configuration, quotas, and provider availability.\n');process.exitCode=1;});
+if(require.main===module)main(process.argv.slice(2)).catch(e=>{process.stderr.write(JSON.stringify(formatBuildError(e))+'\n');process.exitCode=1;});
