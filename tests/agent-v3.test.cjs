@@ -155,3 +155,71 @@ test('retrieval status is exposed when supplied by injected retriever',async()=>
  const agent=createV3Agent({core,retrieve:retriever,harness:{record(){},status:()=>({configured:true})}});
  assert.deepEqual(agent.status(),{configured:true,retrieval:{embeddingRequests:2}});
 });
+
+test('unique strong legacy FAQ match rescues a paraphrase, never an arbitrary top hit',async()=>{
+ const r={keyword:'إضافة مورد',question:'كيف أضيف مورد جديد؟',aliases:['إضافة مورد جديد','إنشاء مورد'],answer:'من صفحة الموردين اختر إضافة مورد جديد ثم احفظ بياناته.'};
+ const f=fixture();
+ const direct=await f.agent.answer({text:'كيف أضيف المورد؟',rules:[r]});
+ assert.equal(direct.kind,'answer');assert.equal(direct.text,r.answer);assert.match(direct.sourceIds[0],/^faq-/);
+ const unrelated=await f.agent.answer({text:'هل النظام مناسب للمطاعم؟',rules:[r]});
+ assert.doesNotMatch(unrelated.text,/صفحة الموردين/);
+ const disabled=await f.agent.answer({text:'كيف أضيف المورد؟',rules:[{...r,approved:false}]});
+ assert.doesNotMatch(disabled.text,/صفحة الموردين/);
+});
+test('operational service costs and exchange-rate procedures are not subscription quotes',async()=>{
+ const currency={keyword:'ضبط سعر الصرف',question:'كيف أضبط سعر الصرف؟',aliases:['تحديث سعر الصرف'],answer:'افتح إعدادات العملات لتعديل سعر الصرف المعتمد.'};
+ const costs={keyword:'تسجيل تكلفة الخدمة',question:'كيف أسجل تكلفة الخدمة؟',aliases:['إضافة تكلفة الخدمة'],answer:'اختر الخدمة وسجل التكلفة المرتبطة بها.'};
+ const f=fixture();
+ for(const [text,expected] of [
+  ['كيف أضبط سعر الصرف؟',currency.answer],
+  ['كيف أسجل تكلفة الخدمة؟',costs.answer],
+ ]){
+  const r=await f.agent.answer({text,rules:[prices,currency,costs]});
+  assert.equal(r.text,expected);assert.doesNotMatch(r.text,/عرض السعر|wa\.me/);
+ }
+ assert.equal((await f.agent.answer({text:'كم يكلف اشتراك وثيق؟',rules:[prices]})).text,prices.answer);
+});
+test('public article fallback needs approved matching chunk, strong relevance and distinct winner',async()=>{
+ const source={title:'إنشاء سنة مالية',url:'https://wathik.com/help/settings/fiscal-year',keywords:'فتح سنة مالية جديدة، السنوات المالية',text:'اذهب إلى إعدادات السنوات المالية لإضافة سنة جديدة وتحديد تاريخ بدايتها.',approved:true};
+ const e={id:'help-abc',title:source.title,url:source.url,text:source.text,score:39};
+ const f=fixture({evidence:[e]});
+ let r=await f.agent.answer({text:'كيف أفتح سنة مالية جديدة؟',sources:[source]});
+ assert.equal(r.kind,'answer');assert.equal(r.reason,'evidence_fallback');assert.match(r.text,/wathik\.com\/help\/settings\/fiscal-year/);
+ r=await f.agent.answer({text:'كيف أفتح سنة مالية جديدة؟',sources:[{...source,approved:false}]});
+ assert.equal(r.kind,'handoff');assert.doesNotMatch(r.text,/fiscal-year/);
+ r=await f.agent.answer({text:'كيف أضيف مورد؟',sources:[source]});
+ assert.equal(r.kind,'handoff');assert.doesNotMatch(r.text,/fiscal-year/);
+ const weak=fixture({evidence:[{...e,score:5}]});
+ assert.equal((await weak.agent.answer({text:'كيف أفتح سنة مالية جديدة؟',sources:[source]})).kind,'handoff');
+ const second={...source,title:'إنشاء سنة مالية وإعدادها',url:'https://wathik.com/help/settings/fiscal-year-alt'};
+ const tied=fixture({evidence:[e,{...e,id:'help-def',title:second.title,url:second.url,score:39}]});
+ assert.equal((await tied.agent.answer({text:'كيف أفتح سنة مالية جديدة؟',sources:[source,second]})).kind,'handoff');
+});
+test('procedural trip question uses relevant FAQ rather than generic road-trip sales information',async()=>{
+ const rule={keyword:'طباعة كشف ركاب',question:'كيف أطبع كشف الركاب للرحلة؟',answer:'افتح الرحلة ثم اختر طباعة كشف الركاب.'};
+ const f=fixture();
+ const r=await f.agent.answer({text:'كيف أطبع كشف الركاب للرحلة؟',rules:[rule]});
+ assert.equal(r.kind,'answer');assert.equal(r.text,rule.answer);
+ assert.doesNotMatch(r.text,/الرحلات البرية اختيارية/);
+});
+test('ordinary affirmative capability survives unrelated negative safety warning in a cited source',async()=>{
+ const brief={evidence:core.evidence.map(x=>x.id==='core-road-trips'?{...x,text:'يدعم وثيق إدارة الرحلات البرية. لا ترسل معلومات العملاء أثناء تجربة الرحلة.'}:x)};
+ const response={kind:'answer',text:'يدعم وثيق تنظيم الرحلات البرية ومتابعة المقاعد.',sourceIds:['core-road-trips']};
+ const f=fixture({brief,response});const r=await f.agent.answer({text:'عندكم رحلات برية؟'});
+ assert.equal(r.reason,'grounded_answer');assert.equal(r.text,response.text);
+});
+test('contact synonyms handle both English and Arabic without pause; unrelated question refuses',async()=>{
+ const f=fixture();
+ for(const text of ['ممكن رقم للتواصل؟','كيف أتواصل معكم؟','What is your support number?']){
+   const r=await f.agent.answer({text,rules:[support]});assert.equal(r.kind,'answer',text);assert.match(r.text,/96770000001/);
+ }
+ const unrelated=await f.agent.answer({text:'What is the weather today?'});
+ assert.equal(unrelated.kind,'clarify');assert.match(unrelated.text,/Wathik/);
+ assert.equal(f.calls.length,0);
+});
+test('English natural answer from verified brief is accepted',async()=>{
+ const response={kind:'answer',text:'Wathik is a system for organizing travel-office work and accounting records.',sourceIds:['core-intro']};
+ const f=fixture({response});const r=await f.agent.answer({text:'What is Wathik?'});
+ assert.equal(r.reason,'grounded_answer');assert.equal(r.text,response.text);
+ assert.match(f.calls[0].system,/2.4 sentences/);
+});
