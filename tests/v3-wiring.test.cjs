@@ -86,3 +86,33 @@ test('seven observed questions through signed V3 webhook, same sender, no provid
   assert.equal((await faq.webhook(raw,headers)).body.status,'ignored');
  }
 });
+
+test('three new screenshot questions via signed WhatsApp and real redaction harness, with simulated Gemini output',async t=>{
+ const dir=await fs.mkdtemp(join(os.tmpdir(),'wathik-v3-contact-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const clock=()=>1796890000000,secret='synthetic-contact-webhook-secret',sessionKey='synthetic-contact-session';
+ const cfg={configured:true,apiKey:'synthetic-fake-key',sessionKey,base:'https://example.invalid'};
+ const sent=[],requests=[];
+ const faq=createFaq({config:cfg,clock,env:{STATE_DIRECTORY:dir,BALAQY_WEBHOOK_SECRET:secret,BALAQY_WATHIK_AGENT_V3_ENABLED:'true',BALAQY_GEMINI_API_KEY:'synthetic-provider-key-fixture-123456'},
+ store:{get:async()=>({revision:1,enabled:true,localOnly:true,since:clock()-60000,rules:[]})},assistant:{getSourcePolicy:async()=>({revision:1,sources:[]})},
+ geminiFetch:async(url,options)=>{
+   const body=JSON.parse(options.body);requests.push(body);
+   const payload=JSON.parse(body.contents[0].parts[0].text);
+   assert.match(JSON.stringify(payload),/\[رابط\]/);
+   assert.doesNotMatch(JSON.stringify(payload),/967770404902|demo\.wathik\.com\/login|967000000101/);
+   return new Response(JSON.stringify({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({kind:'answer',text:'يمكنك تجربة النسخة المشتركة عبر [رابط].',sourceIds:['core-demo']})}]}}]}));
+ },doFetch:async(url,options)=>{assert.equal(url,cfg.base+'/api/v1/messages/text');sent.push(JSON.parse(options.body));return new Response(null,{status:202})}});
+ const questions=['اريد عرض توضيحي','هل فيه نسخة اوف لاين؟','من طور النظام؟'];
+ for(let i=0;i<questions.length;i++){
+   const raw=Buffer.from(JSON.stringify({session_key:sessionKey,remote_jid:'967000000101@s.whatsapp.net',message_id:'contact-'+i,timestamp:Math.floor(clock()/1000),from_me:false,message_type:'conversation',content:{conversation:questions[i]}}));
+   const headers={'x-nexus-event':'message.received','x-nexus-signature':'t='+clock()+',v1='+createHmac('sha256',secret).update(clock()+'.').update(raw).digest('hex')};
+   assert.equal((await faq.webhook(raw,headers)).body.status,'queued');
+   assert.doesNotMatch(sent.at(-1).text,/\[(?:رابط|رقم|link|number)\]/i);
+ }
+ assert.equal(requests.length,1);
+ assert.match(sent[0].text,/https:\/\/demo\.wathik\.com\/login/);
+ assert.match(sent[0].text,/https:\/\/wathik\.com\/demo/);
+ assert.match(sent[1].text,/نسخة Offline/);
+ assert.match(sent[1].text,/الربط مع واتساب وتعدد الفروع/);
+ assert.match(sent[2].text,/بلاقي تك \(Balaqy Tech\)/);
+ for(const msg of sent.slice(1))assert.doesNotMatch(msg.text,/demo\.wathik\.com|خارج نطاق اختصاصي/);
+});

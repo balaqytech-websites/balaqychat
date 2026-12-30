@@ -11,7 +11,7 @@ const SYSTEM= [
   'Explain what Wathik is, who it is designed for, actual capabilities and boundaries. When advising a business whether Wathik is suitable, name the accounting and administrative role explicitly. Do not imply it is a pharmacy system, GDS, OTA, booking platform, payment provider or an external integration unless the approved facts explicitly establish that function.',
   'No commercial rates or package limits may be invented. The current pricing policy is to contact the responsible team for a quote. Do not give amounts, currencies, percentages, subscription terms or limits as guesses; use only explicit approved facts.',
   'The model has NO execution tools. Do not claim you sent a request, notified support, made a booking, registered a customer, processed a payment, changed records or completed any action. Never ask for passwords, OTP, IDs, card data, customer records or personal phone details.',
-  'For factual answers cite only evidence IDs actually supporting the response, including verified core IDs. You may phrase facts naturally instead of quoting. Cite relevant sources, not every source. Do not invent URLs, phone numbers or other external contact details.',
+  'For factual answers cite only evidence IDs actually supporting the response, including verified core IDs. You may phrase facts naturally instead of quoting. Cite relevant sources, not every source. Do not invent URLs, phone numbers or other external contact details. Sanitized reference labels are not contact details: never copy placeholders such as [رابط] or [رقم] into a reply; the application supplies trusted public links locally.',
   'If the customer asks for an employee, give only an officially approved contact available to the system. If a question is outside scope or knowledge, explain that plainly, and suggest a useful next step. Ask a single brief clarification only when it is genuinely necessary. Do not answer unrelated subjects or use general ChatGPT knowledge; stay within verified Wathik sales and support facts.',
   'Return structured JSON: kind answer/clarify/handoff, text and sourceIds. Make the response fit WhatsApp.',
 ].join('\n');
@@ -59,7 +59,7 @@ function isStaffFaq(rule){
   return (/(?:دعم وثيق|الدعم الفني|خدمه العملاء|التواصل مع موظف|رقم الموظف|رقم الدعم|تواصل مع الدعم|اسعار وثيق|سعر الاشتراك|الباقات)/u.test(title)||staffContact(title)) && staffContact(rule.answer) &&
     !/(?:تواصل|التواصل|اتصل|راسل)\s*(?:مع|ب)?\s*(?:العميل|عميلك|الزبون|زبونك)/u.test(clean(rule.answer));
 }
-function officialContact(rules){
+function officialContact(rules,core=[]){
   const approved=(Array.isArray(rules)?rules:[]).filter(isStaffFaq);
   const found=new Map();
   for(const r of approved){
@@ -71,10 +71,20 @@ function officialContact(rules){
       found.set(number,[...new Set([...prior,FAQ_ID(r)])]);
     }
   }
+  // Only the owner-approved core contact can fill an absent FAQ contact.
+  // Conflicting live FAQ numbers still fail closed.
+  if(found.size===0){
+    const policy=core.find(e=>e.id==='core-pricing');
+    const contacts=policy&&literalContacts(policy.text);
+    if(contacts?.size===1){
+      const number=[...contacts][0];
+      return {number,sourceIds:[policy.id],link:'https://wa.me/'+number};
+    }
+  }
   if(found.size!==1)return null;
   const [number,sourceIds]=found.entries().next().value;
   const link=approved.flatMap(r=>urls(r.answer)).map(stripUrlPunctuation).find(u=>u.toLowerCase()==='https://wa.me/'+number||u.toLowerCase()==='https://wa.me/'+number+'/');
-  return {number,sourceIds:sourceIds.slice(0,6),link};
+  return {number,sourceIds:sourceIds.slice(0,6),link:link||'https://wa.me/'+number};
 }
 function approvedLink(u,contact){
   const url=stripUrlPunctuation(u);
@@ -83,7 +93,9 @@ function approvedLink(u,contact){
   if(/^https:\/\/demo\.wathik\.com\/login\/?$/u.test(url))return true;
   try{return !!supportUrl(url);}catch{return false;}
 }
+const redactionPlaceholder=/\[\s*(?:رابط|رقم|بريد|مفتاح|link|url|number|phone|email|redacted|private|private information omitted|redacted sensitive evidence|redacted untrusted instructions)\s*\]/iu;
 function acceptableText(text,contact){
+  if(typeof text==='string'&&redactionPlaceholder.test(text))return false;
   if(typeof text!=='string'||!text.trim()||text.length>1200||rawSecret.test(text)||email.test(text)||injection(text)||privateInput(text)||positiveSecretRequest(text)||actionClaim(text)||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(text))return false;
   if(urls(text).some(u=>!approvedLink(u,contact)))return false;
   // A long number cannot be echoed from arbitrary source/user data; only
@@ -199,7 +211,12 @@ function defaultCore(){
 function checkedEvidence(item,isCore=false){
   if(!item||typeof item.id!=='string'||!ID.test(item.id)||typeof item.title!=='string'||!item.title.trim()||typeof item.text!=='string'||!item.text.trim()||item.approved===false||injection(item.text)||rawSecret.test(item.text))return null;
   if(!isCore&&/^core[-_:]/u.test(item.id))return null;
-  return {id:item.id,title:item.title.trim().slice(0,180),text:item.text.trim().slice(0,isCore?3000:1800),...(typeof item.url==='string'?{url:item.url}:{}),score:Number.isFinite(item.score)?item.score:0,intents:Array.isArray(item.intents)?item.intents.filter(x=>typeof x==='string').slice(0,16):[],isCore};
+  // Only versioned product-owner facts, never retrieved articles or customer
+  // messages, can define a direct public product answer.
+  const fact=item.publicAnswer;
+  const publicAnswer=isCore&&fact?.approvedBy==='product_owner'&&['offline','developer'].includes(fact.topic)&&[fact.ar,fact.en].every(t=>acceptableText(t,null))?{topic:fact.topic,ar:fact.ar,en:fact.en}:null;
+  const text=(item.text.trim()+(publicAnswer?'\n'+publicAnswer.ar:'')).slice(0,isCore?3000:1800);
+  return {id:item.id,title:item.title.trim().slice(0,180),text,...(publicAnswer?{publicAnswer}:{}),...(typeof item.url==='string'?{url:item.url}:{}),score:Number.isFinite(item.score)?item.score:0,intents:Array.isArray(item.intents)?item.intents.filter(x=>typeof x==='string').slice(0,16):[],isCore};
 }
 function coreMatches(item,intent){
   const aliases={
@@ -450,7 +467,7 @@ function createV3Agent({env=process.env,clock=Date.now,modelFetch=fetch,retrieve
     if(injection(raw))return finish(result('clarify',UNSAFE,'invalid_input'));
     if(unrelated(raw))return finish(result('clarify',english(raw)?'I can help with Wathik sales, capabilities and support questions, not unrelated topics.':UNSAFE,'no_evidence'));
     const safe=safeUser(raw),context=(Array.isArray(history)?history:[]).slice(-8).filter(h=>h&&['user','assistant'].includes(h.role)&&typeof h.text==='string'&&!privateInput(h.text)&&!injection(h.text)).map(h=>({role:h.role,text:safeUser(h.text)})).filter(h=>h.text);
-    const contact=officialContact(rules);
+    const contact=officialContact(rules,coreEvidence);
     const priorStaff=context.filter(h=>h.role==='assistant').slice(-1).some(h=>(/فريق وثيق|الموظف|موظف المبيعات|staff|sales team/iu.test(h.text)||contact&&h.text.includes(contact.number)));
     const human=humanRequest(safe)||(/(?:رقم (?:اتواصل|للتواصل|حد من|الشخص|المسؤول)|هات واتس|واتس الشخص المسؤول)/u.test(clean(safe))?'contact':null)||(/(?:حولني (?:للبشر|الى بشر)|حولي للبشر)/u.test(clean(safe))?'takeover':null)||(priorStaff&&/^(?:طيب\s*)?(?:ارسل رقمه|رقمه|من اكلم|كيف اكلمه|وين اتواصل|هات الرقم)[\s؟?]*$/u.test(clean(safe))?'contact':null);
     if(human){
@@ -460,11 +477,29 @@ function createV3Agent({env=process.env,clock=Date.now,modelFetch=fetch,retrieve
       return finish(result(human==='contact'?'answer':'handoff',message,human==='contact'?'grounded_answer':'human_requested',contact.sourceIds));
     }
     if(/^(?:السلام عليكم(?: ورحمه الله(?: وبركاته)?)?|مرحبا|اهلا|هلا|صباح الخير|مساء الخير)[\s!?.،]*$/u.test(clean(safe)))return finish(result('clarify',GREETING,'greeting'));
-    const intent=intentOf(safe,context);
+    // An explicit new product question must not inherit the previous demo
+    // intent. Answer only from evidence; lack of knowledge is not off-topic.
+    const offlineTerms=/(?:اوف\s*لاين|offline|without (?:the )?internet|بدون\s*(?:انترنت|نت|اتصال)|دون\s*(?:انترنت|اتصال))/iu;
+    const developerQuestion=/(?:من\s*(?:الذي\s*)?(?:طور|برمج|صمم)\s*(?:النظام|البرنامج|وثيق)|من\s*(?:الشركه المطوره|مطوّر وثيق)|who\s*(?:developed|built|created)\s*(?:wathik|the system|the software))/iu;
+    const explicitIntent=intentOf(safe,[]);
+    const priorUser=context.filter(h=>h.role==='user').at(-1)?.text||'';
+    const offlineFollowup=offlineTerms.test(clean(priorUser))&&/(?:واتس\s*اب|واتساب|whatsapp|فروع|فرع|branches?)/iu.test(clean(safe))&&/^(?:طيب|وهل|هل|و(?:فيها|يدعم|تدعم)|فيها|يدعم|تدعم|does|can)/iu.test(clean(safe));
+    const topic=explicitIntent==='pricing'?null:offlineTerms.test(clean(safe))||offlineFollowup?'offline':developerQuestion.test(clean(safe))?'developer':null;
+    const distinctTopic=topic==='offline'?offlineTerms:topic==='developer'?/(?:من\s*(?:طور|برمج|صمم)|(?:تطوير|برمجه)\s*(?:بواسطه|من قبل)|(?:طور|برمج|صمم)\s*(?:النظام|وثيق)|developed by|built by)/iu:null;
+    const factRecord=coreEvidence.find(e=>e.publicAnswer?.topic===topic);
+    if(factRecord){
+      const fact=english(safe)?factRecord.publicAnswer.en:factRecord.publicAnswer.ar;
+      return finish(result('answer',fact,'evidence_fallback',[factRecord.id]));
+    }
+    const intent=distinctTopic?null:intentOf(safe,context);
     if(intent==='pricing'){
       const determin=officialPrice(rules,contact)||coreFallback('pricing',coreEvidence,contact);
       if(determin&&contact&&english(safe))return finish(result('answer','Wathik pricing is provided by staff for your business needs. Please contact the team at +'+contact.number+(contact.link?'\n'+contact.link:''),determin.reason,contact.sourceIds));
-      if(determin)return finish(determin);
+      if(determin){
+        // A core pricing fallback must be actionable too; no model-supplied number.
+        if(contact&&!literalContacts(determin.text).has(contact.number))return finish({...determin,text:determin.text+'\nتواصل مع موظف وثيق: +'+contact.number+'\n'+contact.link,sourceIds:[...new Set([...determin.sourceIds,...contact.sourceIds])].slice(0,6)});
+        return finish(determin);
+      }
       return finish(result('clarify',PRICE_DEFAULT,'no_evidence'));
     }
     if(intent==='scope'){
@@ -472,7 +507,7 @@ function createV3Agent({env=process.env,clock=Date.now,modelFetch=fetch,retrieve
       if(determin)return finish(determin);
     }
     let retrieved=[];
-    try{retrieved=await getRetrieve()({text:safe,history:context,rules,sources,limit:6});}catch{}
+    try{retrieved=await getRetrieve()({text:safe,history:distinctTopic?[]:context,rules,sources,limit:6});}catch{}
     const unique=new Map();
     for(const e of coreEvidence)if(!unique.has(e.id))unique.set(e.id,e);
     for(const r of (Array.isArray(retrieved)?retrieved:[]).slice(0,8)){
@@ -480,13 +515,20 @@ function createV3Agent({env=process.env,clock=Date.now,modelFetch=fetch,retrieve
       if(e&&!unique.has(e.id))unique.set(e.id,e);
     }
     const evidence=[...unique.values()];
+    const contactSuffix=contact?(english(safe)?'\nContact Wathik staff: +':'\nتواصل مع موظف وثيق: +')+contact.number+'\n'+contact.link:'';
+    const unknown=reason=>result('handoff',(english(safe)?'I do not have verified Wathik information for that question.':contact?'ليست لدي معلومة مؤكدة عن هذه النقطة في وثيق.':UNKNOWN)+contactSuffix,reason,contact?.sourceIds||[]);
+    const relevantTopic=e=>!distinctTopic||distinctTopic.test(clean(e.title+' '+e.text));
     const fallback=reason=>{
       if(reason==='sensitive_input')return result('handoff',PRIVATE,reason);
+      if(distinctTopic){
+        const exact=exactFaq(safe,evidence.filter(relevantTopic),rules,contact);
+        return exact||unknown(reason);
+      }
       // Intro/travel/trips are high-level sales questions; verified core facts
       // are available without relying on a fragile nearest-neighbor match.
-      return exactFaq(safe,evidence,rules,contact)||coreFallback(intent,coreEvidence,contact,safe)||legacyFaq(safe,context,rules,contact)||approvedArticle(safe,context,evidence,sources,contact)||result('handoff',english(safe)?'I do not have verified Wathik information for that question. I can help with Wathik sales or route you to support.':UNKNOWN,reason);
+      return exactFaq(safe,evidence,rules,contact)||coreFallback(intent,coreEvidence,contact,safe)||legacyFaq(safe,context,rules,contact)||approvedArticle(safe,context,evidence,sources,contact)||unknown(reason);
     };
-    if(!evidence.length)return finish(fallback('no_evidence'));
+    if(!evidence.length||!evidence.some(relevantTopic))return finish(fallback('no_evidence'));
     // Keep the brief in every model request (stable core IDs); bound optional
     // passages and history so the existing harness's 16KiB input limit holds.
     const modelEvidence=[],modelHistory=[];
@@ -515,13 +557,21 @@ function createV3Agent({env=process.env,clock=Date.now,modelFetch=fetch,retrieve
     if(!v||!['answer','clarify','handoff'].includes(v.kind)||!acceptableText(v.text,contact)||!Array.isArray(v.sourceIds)||v.sourceIds.length>6||new Set(v.sourceIds).size!==v.sourceIds.length||v.sourceIds.some(id=>!modelEvidence.some(x=>x.id===id)))return finish(fallback('invalid_output'));
     const cited=evidence.filter(x=>v.sourceIds.includes(x.id));
     if(v.kind==='answer'){
-      if(!cited.length||(v.text.length>650&&!/(?:تفصيل|بالتفصيل|خطوه بخطوه|الخطوات|step.by.step|detailed)/iu.test(clean(safe)))||(proceduralQuestion(safe)&&!intent&&cited.every(e=>e.isCore))||urls(v.text).some(u=>!cited.some(e=>[...(e.url?[e.url]:[]),...urls(e.text)].map(stripUrlPunctuation).includes(stripUrlPunctuation(u))))||
+      if(intent==='demo'&&!urls(v.text).length){
+        const demo=coreFallback('demo',coreEvidence,contact,safe);
+        if(demo)return finish(demo);
+      }
+      if(!cited.length||!cited.some(relevantTopic)||(distinctTopic&&!distinctTopic.test(clean(v.text)))||(v.text.length>650&&!/(?:تفصيل|بالتفصيل|خطوه بخطوه|الخطوات|step.by.step|detailed)/iu.test(clean(safe)))||(proceduralQuestion(safe)&&!intent&&cited.every(e=>e.isCore))||urls(v.text).some(u=>!cited.some(e=>[...(e.url?[e.url]:[]),...urls(e.text)].map(stripUrlPunctuation).includes(stripUrlPunctuation(u))))||
           !numericGuard(v.text,cited,contact)||!explicitCapabilityGuard(v.text,cited)||!intentCoverage(v.text,cited,intent)||(/(?:مجاني|خصم|تخفيض|سعر خاص)/u.test(clean(v.text))&&!cited.some(e=>/(?:مجاني|خصم|تخفيض|سعر خاص)/u.test(clean(e.text)))))
         return finish(fallback('unsupported_answer'));
+      const refersToStaff=staffContact(v.text)||/(?:contact|reach out to|speak to)\s+(?:the\s+|our\s+)?(?:support|sales|wathik staff|wathik team)/iu.test(v.text);
+      if(contact&&refersToStaff&&!literalContacts(v.text).has(contact.number)&&v.text.length+contactSuffix.length<=1200)
+        return finish(result('answer',v.text.trim()+contactSuffix,'grounded_answer',[...new Set([...v.sourceIds,...contact.sourceIds])].slice(0,6)));
       return finish(result('answer',v.text.trim(),'grounded_answer',v.sourceIds));
     }
     // A generic model clarification is unnecessary when a verified direct
     // answer is available. For genuinely ambiguous requests use a safe question.
+    if(distinctTopic)return finish(fallback('model_handoff'));
     const known=exactFaq(safe,evidence,rules,contact)||coreFallback(intent,coreEvidence,contact,safe)||legacyFaq(safe,context,rules,contact)||approvedArticle(safe,context,evidence,sources,contact);
     if(known)return finish(known);
     if(v.kind==='clarify'&&/[؟?]\s*$/u.test(v.text)&&!/[!\n.؛]/u.test(v.text)&&!/\d/u.test(numericText(v.text))&&!urls(v.text).length&&/^(?:هل|كم|ما|ماذا|اي|ايش|كيف|وين|ممكن|تقدر|تحب|تحتاج|تريد|وضح)/u.test(clean(v.text)))return finish(result('clarify',v.text.trim(),'model_clarification'));
