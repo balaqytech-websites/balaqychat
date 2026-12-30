@@ -241,3 +241,42 @@ test('contact follow-up uses the immediately preceding staff recommendation with
  const r=await f.agent.answer({text:'طيب ارسل رقمه',rules:[support,prices],history:[{role:'user',text:'أريد سعر الاشتراك'},{role:'assistant',text:'فريق وثيق يوضح لك السعر.'}]});
  assert.equal(r.kind,'answer');assert.match(r.text,/96770000001/);assert.equal(f.calls.length,0);
 });
+
+test('actual WhatsApp redaction placeholders never reach customers; demo uses local public URLs',async()=>{
+ const real=require('../agent-v3/core.json');
+ for(const text of ['أكيد! تقدر تطلب العرض بلا التزام أو تجرب النسخة المشتركة مباشرة عبر [رابط].','يمكنك الحصول على عرض توضيحي من فريقنا.']){
+  const f=fixture({brief:real,response:{kind:'answer',text,sourceIds:['core-demo']}});
+  const r=await f.agent.answer({text:'اريد عرض توضيحي'});
+  assert.equal(r.kind,'answer');assert.match(r.text,/https:\/\/demo\.wathik\.com\/login/);
+  assert.match(r.text,/https:\/\/wathik\.com\/demo/);assert.doesNotMatch(r.text,/\[(?:رابط|رقم|link|number)\]/i);
+ }
+});
+test('owner-approved contact is inserted locally with no FAQ contact, but conflicting contacts fail closed',async()=>{
+ const real=require('../agent-v3/core.json');
+ const f=fixture({brief:real,response:{kind:'answer',text:'يمكنك التواصل مع الدعم على الرقم المعتمد: +[رقم][رابط]',sourceIds:['core-pricing']}});
+ for(const question of ['طيب ارسل لي رقم الموظف','بكم الاشتراك في وثيق؟','من طور النظام؟','هل فيه نسخة اوف لاين؟']){
+   const r=await f.agent.answer({text:question,history:[{role:'user',text:'اريد عرض توضيحي'},{role:'assistant',text:'يمكنك تجربة النظام'}]});
+   assert.match(r.text,/\+967770404902/,question);assert.match(r.text,/https:\/\/wa\.me\/967770404902/,question);
+   assert.doesNotMatch(r.text,/\[(?:رابط|رقم|link|number)\]|خارج نطاق اختصاصي/i,question);
+ }
+ const conflict={...support,keyword:'رقم الدعم',answer:'تواصل مع موظف عبر واتساب https://wa.me/96770000002'};
+ const r=await f.agent.answer({text:'رقم الموظف',rules:[support,conflict]});
+ assert.doesNotMatch(r.text,/967770404902|9677000000[12]/);
+});
+test('explicit offline query is not misclassified as demo after asking about a trial',async()=>{
+ const f=fixture({brief:require('../agent-v3/core.json'),response:{kind:'answer',text:'تقدر تجرب النظام عبر [رابط].',sourceIds:['core-demo']}});
+ const r=await f.agent.answer({text:'هل فيه نسخة اوف لاين؟',history:[{role:'user',text:'اريد عرض توضيحي'},{role:'assistant',text:'تجرب النسخة المشتركة'}]});
+ assert.match(r.text,/ليست لدي معلومة مؤكدة/);assert.doesNotMatch(r.text,/demo\.wathik\.com/);
+ assert.equal(f.calls.length,0);
+});
+test('redacted private placeholders cannot be resolved from arbitrary user data',async()=>{
+ const f=fixture({brief:require('../agent-v3/core.json'),response:{kind:'answer',text:'يمكنك الاتصال على [رقم] أو زيارة [رابط].',sourceIds:['core-intro']}});
+ const r=await f.agent.answer({text:'هل عندكم خدمة أخرى؟ +96770000099 https://untrusted.example'});
+ assert.doesNotMatch(r.text,/96770000099|untrusted\.example|\[(?:رقم|رابط)\]/);
+});
+test('grounded answer referring to a staff member includes approved local contact even without a placeholder',async()=>{
+ const real=require('../agent-v3/core.json');
+ const f=fixture({brief:real,response:{kind:'answer',text:'يمكنك التواصل مع فريق وثيق لبحث احتياجك.',sourceIds:['core-intro']}});
+ const r=await f.agent.answer({text:'هل يمكن معرفة التفاصيل؟'});
+ assert.match(r.text,/\+967770404902/);assert.match(r.text,/https:\/\/wa\.me\/967770404902/);
+});
