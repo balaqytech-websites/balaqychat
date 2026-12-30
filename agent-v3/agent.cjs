@@ -211,7 +211,12 @@ function defaultCore(){
 function checkedEvidence(item,isCore=false){
   if(!item||typeof item.id!=='string'||!ID.test(item.id)||typeof item.title!=='string'||!item.title.trim()||typeof item.text!=='string'||!item.text.trim()||item.approved===false||injection(item.text)||rawSecret.test(item.text))return null;
   if(!isCore&&/^core[-_:]/u.test(item.id))return null;
-  return {id:item.id,title:item.title.trim().slice(0,180),text:item.text.trim().slice(0,isCore?3000:1800),...(typeof item.url==='string'?{url:item.url}:{}),score:Number.isFinite(item.score)?item.score:0,intents:Array.isArray(item.intents)?item.intents.filter(x=>typeof x==='string').slice(0,16):[],isCore};
+  // Only versioned product-owner facts, never retrieved articles or customer
+  // messages, can define a direct public product answer.
+  const fact=item.publicAnswer;
+  const publicAnswer=isCore&&fact?.approvedBy==='product_owner'&&['offline','developer'].includes(fact.topic)&&[fact.ar,fact.en].every(t=>acceptableText(t,null))?{topic:fact.topic,ar:fact.ar,en:fact.en}:null;
+  const text=(item.text.trim()+(publicAnswer?'\n'+publicAnswer.ar:'')).slice(0,isCore?3000:1800);
+  return {id:item.id,title:item.title.trim().slice(0,180),text,...(publicAnswer?{publicAnswer}:{}),...(typeof item.url==='string'?{url:item.url}:{}),score:Number.isFinite(item.score)?item.score:0,intents:Array.isArray(item.intents)?item.intents.filter(x=>typeof x==='string').slice(0,16):[],isCore};
 }
 function coreMatches(item,intent){
   const aliases={
@@ -474,9 +479,18 @@ function createV3Agent({env=process.env,clock=Date.now,modelFetch=fetch,retrieve
     if(/^(?:السلام عليكم(?: ورحمه الله(?: وبركاته)?)?|مرحبا|اهلا|هلا|صباح الخير|مساء الخير)[\s!?.،]*$/u.test(clean(safe)))return finish(result('clarify',GREETING,'greeting'));
     // An explicit new product question must not inherit the previous demo
     // intent. Answer only from evidence; lack of knowledge is not off-topic.
-    const offlineTerms=/(?:اوف\s*لاين|offline|بدون\s*(?:انترنت|نت|اتصال)|دون\s*(?:انترنت|اتصال))/iu;
-    const developerQuestion=/(?:من\s*(?:طور|برمج|صمم)\s*(?:النظام|البرنامج|وثيق)|who\s*(?:developed|built|created)\s*(?:wathik|the system|the software))/iu;
-    const distinctTopic=offlineTerms.test(clean(safe))?offlineTerms:developerQuestion.test(clean(safe))?/(?:من\s*(?:طور|برمج|صمم)|(?:تطوير|برمجه)\s*(?:بواسطه|من قبل)|(?:طور|برمج|صمم)\s*(?:النظام|وثيق)|developed by|built by)/iu:null;
+    const offlineTerms=/(?:اوف\s*لاين|offline|without (?:the )?internet|بدون\s*(?:انترنت|نت|اتصال)|دون\s*(?:انترنت|اتصال))/iu;
+    const developerQuestion=/(?:من\s*(?:الذي\s*)?(?:طور|برمج|صمم)\s*(?:النظام|البرنامج|وثيق)|من\s*(?:الشركه المطوره|مطوّر وثيق)|who\s*(?:developed|built|created)\s*(?:wathik|the system|the software))/iu;
+    const explicitIntent=intentOf(safe,[]);
+    const priorUser=context.filter(h=>h.role==='user').at(-1)?.text||'';
+    const offlineFollowup=offlineTerms.test(clean(priorUser))&&/(?:واتس\s*اب|واتساب|whatsapp|فروع|فرع|branches?)/iu.test(clean(safe))&&/^(?:طيب|وهل|هل|و(?:فيها|يدعم|تدعم)|فيها|يدعم|تدعم|does|can)/iu.test(clean(safe));
+    const topic=explicitIntent==='pricing'?null:offlineTerms.test(clean(safe))||offlineFollowup?'offline':developerQuestion.test(clean(safe))?'developer':null;
+    const distinctTopic=topic==='offline'?offlineTerms:topic==='developer'?/(?:من\s*(?:طور|برمج|صمم)|(?:تطوير|برمجه)\s*(?:بواسطه|من قبل)|(?:طور|برمج|صمم)\s*(?:النظام|وثيق)|developed by|built by)/iu:null;
+    const factRecord=coreEvidence.find(e=>e.publicAnswer?.topic===topic);
+    if(factRecord){
+      const fact=english(safe)?factRecord.publicAnswer.en:factRecord.publicAnswer.ar;
+      return finish(result('answer',fact,'evidence_fallback',[factRecord.id]));
+    }
     const intent=distinctTopic?null:intentOf(safe,context);
     if(intent==='pricing'){
       const determin=officialPrice(rules,contact)||coreFallback('pricing',coreEvidence,contact);

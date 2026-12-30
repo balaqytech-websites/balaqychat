@@ -111,8 +111,8 @@ test('three new screenshot questions via signed WhatsApp and real redaction harn
  assert.equal(requests.length,1);
  assert.match(sent[0].text,/https:\/\/demo\.wathik\.com\/login/);
  assert.match(sent[0].text,/https:\/\/wathik\.com\/demo/);
- for(const msg of sent.slice(1)){
-   assert.match(msg.text,/\+967770404902/);assert.match(msg.text,/https:\/\/wa\.me\/967770404902/);
-   assert.doesNotMatch(msg.text,/demo\.wathik\.com|خارج نطاق اختصاصي/);
- }
+ assert.match(sent[1].text,/نسخة Offline/);
+ assert.match(sent[1].text,/الربط مع واتساب وتعدد الفروع/);
+ assert.match(sent[2].text,/بلاقي تك \(Balaqy Tech\)/);
+ for(const msg of sent.slice(1))assert.doesNotMatch(msg.text,/demo\.wathik\.com|خارج نطاق اختصاصي/);
 });
